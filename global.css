@@ -872,7 +872,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
         display: flex !important;
         flex-direction: column !important;
         align-items: flex-start !important;
-        row-gap: 8px !important;
+        row-gap: 5px !important;
         column-gap: 0 !important;
         opacity: 0.28;
         transition: opacity 0.2s ease;
