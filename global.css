@@ -566,6 +566,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     max-width: 100% !important;
     box-sizing: border-box !important;
     overflow: visible !important;
+    padding-bottom: 4px !important;
 }
 
 .project-number-text,
