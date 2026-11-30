@@ -1442,12 +1442,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 .index-row {
     width: 100%;
     position: relative;
-    transition: opacity 0.25s cubic-bezier(0.25, 1, 0.5, 1);
     color: #000000;
-}
-
-.index-row.is-hovered {
-    transition: none;
 }
 
 /* Dimming: When another row is hovered (Desktop) or expanded (Mobile) */
