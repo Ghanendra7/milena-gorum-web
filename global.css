@@ -978,9 +978,14 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 }
 
 .thumb-swiper {
+    padding-top: 4px !important;
     padding-left: var(--padding, 16px) !important;
     padding-right: var(--padding, 16px) !important;
     box-sizing: border-box !important;
+}
+
+.thumb-seq-label {
+    line-height: normal !important;
 }
 
 .thumb-swiper .swiper-wrapper {
