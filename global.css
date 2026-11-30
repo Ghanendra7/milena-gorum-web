@@ -1557,7 +1557,8 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 
 /* Desktop Horizontal Media Numbers */
 .index-media-desktop {
-    display: none;
+    display: flex;
+    visibility: hidden;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: baseline;
@@ -1570,7 +1571,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     column-gap: 24px;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s ease;
     flex-grow: 1;
     flex-shrink: 1;
     min-width: 0;
@@ -1578,7 +1578,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 }
 
 .index-row.is-hovered .index-media-desktop {
-    display: flex;
+    visibility: visible;
     opacity: 1;
     pointer-events: auto;
     z-index: 10;
