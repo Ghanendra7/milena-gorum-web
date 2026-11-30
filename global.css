@@ -1843,7 +1843,15 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
         display: flex;
         flex-wrap: wrap;
         align-items: baseline;
-        column-gap: 0.4em;
+        column-gap: 30px;
+        padding-left: 0;
+        margin-left: 0;
+    }
+
+    .info-link-list.is-inline::before,
+    .info-link-list.is-inline::after {
+        content: none;
+        display: none;
     }
 
     .info-link-list.is-inline p {
