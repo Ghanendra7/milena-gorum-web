@@ -979,6 +979,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 }
 
 .thumb-swiper {
+    top: 12px !important;
     padding-top: 4px !important;
     padding-left: var(--padding, 16px) !important;
     padding-right: var(--padding, 16px) !important;
