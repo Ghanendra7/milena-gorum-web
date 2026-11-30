@@ -1234,11 +1234,20 @@
         };
 
         let metricRecalcScheduled = false;
+        const pendingAspectUpdates = new Map();
         const scheduleMetricsRecalc = () => {
             if (metricRecalcScheduled) return;
             metricRecalcScheduled = true;
             requestAnimationFrame(() => {
                 metricRecalcScheduled = false;
+                if (pendingAspectUpdates.size > 0) {
+                    pendingAspectUpdates.forEach((aspect, wrap) => {
+                        if (wrap && wrap.style.aspectRatio !== aspect) {
+                            wrap.style.aspectRatio = aspect;
+                        }
+                    });
+                    pendingAspectUpdates.clear();
+                }
                 measureDesktopMetrics({ preserveAnchor: true });
                 checkHeaderCollisions();
                 if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
@@ -1261,8 +1270,12 @@
             if (clones && clones.length) {
                 clones.forEach((clone) => {
                     const wrap = clone.querySelector(".project-media-wrap");
-                    if (wrap && wrap.style.aspectRatio !== aspect) {
-                        wrap.style.aspectRatio = aspect;
+                    if (wrap && wrap.style.aspectRatio !== aspect && pendingAspectUpdates.get(wrap) !== aspect) {
+                        if (shouldScheduleRecalc) {
+                            pendingAspectUpdates.set(wrap, aspect);
+                        } else {
+                            wrap.style.aspectRatio = aspect;
+                        }
                         didChangeDesktop = true;
                     }
                     const cloneImg = clone.querySelector(".project-img") || clone.querySelector("img");
