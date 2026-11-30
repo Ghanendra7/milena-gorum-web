@@ -310,9 +310,11 @@
         const savedVh = parseFloat(sessionStorage.getItem(STORAGE_KEY));
         let currentVh = !isNaN(savedVh) ? Math.max(MIN_VH, Math.min(MAX_VH, savedVh)) : DEFAULT_VH;
         let targetVh = currentVh;
+        let layoutVh = currentVh;
         let zoomStartVh = currentVh;
         let zoomStartTime = 0;
         let isZoomAnimating = false;
+        const trackPaddingTop = parseFloat(getComputedStyle(track).paddingTop) || 0;
 
         const getDesktopImgSizes = () => {
             const maxCardW = Math.max(420, Math.round(window.innerHeight * (MAX_VH / 100) * 1.45));
@@ -601,11 +603,16 @@
         let userHasInteractedDesktop = false;
         let hasMarqueeMoved = false;
 
-        const updateZoomUI = (vh) => {
-            (track || section).style.setProperty("--card-height", `${vh.toFixed(2)}vh`);
+        const updateZoomButtonsUI = (vh) => {
             section.classList.toggle("is-min-size", vh <= MIN_DETAIL_THRESHOLD);
             if (btnPlus) btnPlus.classList.toggle("is-disabled", vh >= MAX_VH - 0.2);
             if (btnMinus) btnMinus.classList.toggle("is-disabled", vh <= MIN_VH + 0.2);
+        };
+
+        const updateZoomUI = (vh) => {
+            layoutVh = vh;
+            (track || section).style.setProperty("--card-height", `${vh.toFixed(2)}vh`);
+            updateZoomButtonsUI(vh);
         };
 
         updateZoomUI(currentVh);
@@ -669,6 +676,7 @@
                     triggerSteppedZoom(dir);
                 } else {
                     try { sessionStorage.setItem(STORAGE_KEY, targetVh.toFixed(2)); } catch (_) { }
+                    updateZoomUI(targetVh);
                     measureDesktopMetrics({ preserveAnchor: true });
                     if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
                         startHeaderMarquee(trackCards[hoveredCardIndex]);
@@ -718,7 +726,14 @@
         };
 
         const syncTrackTransform = () => {
-            track.style.transform = `translate3d(${(-scrollPos).toFixed(2)}px, 0, 0)`;
+            const visualScale = layoutVh > 0 ? currentVh / layoutVh : 1;
+            if (Math.abs(visualScale - 1) > 0.0005) {
+                const tx = (-scrollPos * visualScale).toFixed(2);
+                const ty = (trackPaddingTop * (1 - visualScale)).toFixed(2);
+                track.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${visualScale.toFixed(4)})`;
+            } else {
+                track.style.transform = `translate3d(${(-scrollPos).toFixed(2)}px, 0, 0)`;
+            }
             renderedTrackPos = scrollPos;
         };
 
@@ -1806,9 +1821,8 @@
                         Math.min(MAX_VH, targetVh * (1 + holdDirection * HOLD_SPEED_RATE * dtScale))
                     );
                     currentVh = targetVh;
-                    updateZoomUI(currentVh);
-                    measureDesktopMetrics({ preserveAnchor: true, skipOverflowCheck: true });
-                    checkHeaderCollisions();
+                    updateZoomButtonsUI(currentVh);
+                    syncTrackTransform();
                 }
                 else if (isZoomAnimating) {
                     const elapsed = now - zoomStartTime;
@@ -1816,9 +1830,6 @@
                     const eased = ZOOM_EASING(progress);
 
                     currentVh = zoomStartVh + (targetVh - zoomStartVh) * eased;
-                    updateZoomUI(currentVh);
-                    measureDesktopMetrics({ preserveAnchor: true, skipOverflowCheck: progress < 1 });
-                    checkHeaderCollisions();
 
                     if (progress >= 1) {
                         isZoomAnimating = false;
@@ -1829,6 +1840,9 @@
                         if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
                             startHeaderMarquee(trackCards[hoveredCardIndex]);
                         }
+                    } else {
+                        updateZoomButtonsUI(currentVh);
+                        syncTrackTransform();
                     }
                 }
 
