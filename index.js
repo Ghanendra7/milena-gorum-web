@@ -1047,69 +1047,129 @@
         };
 
         // ----------------------------------------------------
-        // ASYNC HYDRATION (FETCH PROJECT DETAIL PAGE)
+        // ASYNC HYDRATION (PRIORITY QUEUE FOR PROJECT DETAIL MEDIA)
         // ----------------------------------------------------
+        const MAX_HYDRATE_CONCURRENCY = 4;
+        const hydrateQueue = [];
+        let activeHydrations = 0;
+
+        const applyHydratedMedia = (row, fullMedia) => {
+            if (!fullMedia || !fullMedia.length) return;
+            buildMediaButtons(row, fullMedia, signal);
+
+            // If this row is currently hovered on desktop, refresh overflow height & active item
+            if (row.classList.contains("is-hovered")) {
+                const desktopMediaContainer = row.querySelector(".index-media-desktop");
+                if (desktopMediaContainer) {
+                    const fullHeight = desktopMediaContainer.scrollHeight;
+                    if (fullHeight > 19) {
+                        desktopMediaContainer.style.setProperty("--media-overflow-height", `${fullHeight}px`);
+                    } else {
+                        desktopMediaContainer.style.removeProperty("--media-overflow-height");
+                    }
+                }
+            }
+
+            // If this row is currently the active expanded mobile row, re-sync active preview
+            if (activeMobileRow === row) {
+                const activeBtn = row.querySelector(".index-media-mobile .index-media-item.is-active");
+                const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
+                selectMobileMedia(row, fullMedia[aIdx] || fullMedia[0]);
+            }
+        };
+
         async function hydrateProjectMedia(row, slug, projectNum) {
+            if (row._isHydrated || row._isHydrating) return;
             let fullMedia = projectMediaCache.get(slug);
 
-            if (!fullMedia) {
-                try {
-                    const targetUrl = `/projects/${slug}`;
-                    const res = await fetch(targetUrl, { signal });
-                    if (!res.ok) return;
-
-                    const html = await res.text();
-                    const parser = new DOMParser();
-                    const doc = parser.parseFromString(html, "text/html");
-
-                    // Target ONLY main swiper slides (never duplicate with thumb-swiper)
-                    let slides = Array.from(doc.querySelectorAll(".main-swiper .swiper-slide:not(.swiper-slide-duplicate), .main-stage .swiper-slide:not(.swiper-slide-duplicate)"));
-                    if (!slides.length) {
-                        slides = Array.from(doc.querySelectorAll(".thumb-swiper .swiper-slide:not(.swiper-slide-duplicate)"));
-                    }
-
-                    if (slides.length > 0) {
-                        fullMedia = slides.map((slide, idx) => {
-                            const img = slide.querySelector(".main-media-img, .thumb-img, img");
-                            const video = slide.querySelector("video");
-                            let imgSrc = img?.getAttribute("src") || img?.getAttribute("data-src") || "";
-                            if (!imgSrc && img?.getAttribute("srcset")) {
-                                imgSrc = img.getAttribute("srcset").split(",")[0].trim().split(" ")[0];
-                            }
-                            const posterAttr = img?.getAttribute("poster") || video?.getAttribute("poster") || "";
-                            if (imgSrc.startsWith("//")) imgSrc = "https:" + imgSrc;
-
-                            const videoId = findVideoIdInItem(slide);
-                            const poster = imgSrc || posterAttr || (videoId ? getBunnyThumbnailUrl(videoId) : "");
-
-                            return {
-                                label: `${projectNum}-${padTwoDigits(idx + 1)}`,
-                                idx,
-                                imgSrc: imgSrc || posterAttr,
-                                videoId,
-                                poster,
-                            };
-                        });
-
-                        projectMediaCache.set(slug, fullMedia);
-                    }
-                } catch (_) {
-                    return;
-                }
+            if (fullMedia) {
+                row._isHydrated = true;
+                applyHydratedMedia(row, fullMedia);
+                return;
             }
 
-            // Synchronize the row with authoritative project detail media
-            if (fullMedia && fullMedia.length > 0) {
-                buildMediaButtons(row, fullMedia, signal);
+            row._isHydrating = true;
+            try {
+                const targetUrl = `/projects/${slug}`;
+                const res = await fetch(targetUrl, { signal });
+                if (!res.ok) return;
 
-                // If this row is currently the active expanded mobile row, re-sync active preview
-                if (activeMobileRow === row) {
-                    const activeBtn = row.querySelector(".index-media-mobile .index-media-item.is-active");
-                    const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
-                    selectMobileMedia(row, fullMedia[aIdx] || fullMedia[0]);
+                const html = await res.text();
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, "text/html");
+
+                // Target ONLY main swiper slides (never duplicate with thumb-swiper)
+                let slides = Array.from(doc.querySelectorAll(".main-swiper .swiper-slide:not(.swiper-slide-duplicate), .main-stage .swiper-slide:not(.swiper-slide-duplicate)"));
+                if (!slides.length) {
+                    slides = Array.from(doc.querySelectorAll(".thumb-swiper .swiper-slide:not(.swiper-slide-duplicate)"));
                 }
+
+                if (slides.length > 0) {
+                    fullMedia = slides.map((slide, idx) => {
+                        const img = slide.querySelector(".main-media-img, .thumb-img, img");
+                        const video = slide.querySelector("video");
+                        let imgSrc = img?.getAttribute("src") || img?.getAttribute("data-src") || "";
+                        if (!imgSrc && img?.getAttribute("srcset")) {
+                            imgSrc = img.getAttribute("srcset").split(",")[0].trim().split(" ")[0];
+                        }
+                        const posterAttr = img?.getAttribute("poster") || video?.getAttribute("poster") || "";
+                        if (imgSrc.startsWith("//")) imgSrc = "https:" + imgSrc;
+
+                        const videoId = findVideoIdInItem(slide);
+                        const poster = imgSrc || posterAttr || (videoId ? getBunnyThumbnailUrl(videoId) : "");
+
+                        return {
+                            label: `${projectNum}-${padTwoDigits(idx + 1)}`,
+                            idx,
+                            imgSrc: imgSrc || posterAttr,
+                            videoId,
+                            poster,
+                        };
+                    });
+
+                    projectMediaCache.set(slug, fullMedia);
+                    row._isHydrated = true;
+                    applyHydratedMedia(row, fullMedia);
+                }
+            } catch (_) {
+                return;
+            } finally {
+                row._isHydrating = false;
             }
         }
+
+        const drainHydrateQueue = () => {
+            if (signal.aborted) return;
+            while (activeHydrations < MAX_HYDRATE_CONCURRENCY && hydrateQueue.length > 0) {
+                const job = hydrateQueue.shift();
+                if (!job || job.row._isHydrated || job.row._isHydrating) continue;
+                activeHydrations++;
+                hydrateProjectMedia(job.row, job.slug, job.projectNum).finally(() => {
+                    activeHydrations = Math.max(0, activeHydrations - 1);
+                    drainHydrateQueue();
+                });
+            }
+        };
+
+        const enqueueHydration = (row, slug, projectNum, priority = false) => {
+            if (!row || !slug || row._isHydrated) return;
+            if (projectMediaCache.has(slug)) {
+                row._isHydrated = true;
+                applyHydratedMedia(row, projectMediaCache.get(slug));
+                return;
+            }
+            if (priority) {
+                // Remove from background queue if waiting, and fetch immediately
+                const existingIdx = hydrateQueue.findIndex((j) => j.row === row);
+                if (existingIdx !== -1) hydrateQueue.splice(existingIdx, 1);
+                hydrateProjectMedia(row, slug, projectNum);
+                return;
+            }
+            if (row._isQueued) return;
+            row._isQueued = true;
+            hydrateQueue.push({ row, slug, projectNum });
+            drainHydrateQueue();
+        };
 
         // ----------------------------------------------------
         // BUILD ROW DOM & INTERACTION BINDINGS
@@ -1148,6 +1208,9 @@
                 startRowMarquee(row);
 
                 const slug = getProjectSlug(row);
+                if (slug && !row._isHydrated) {
+                    enqueueHydration(row, slug, projectNum, true);
+                }
                 const desktopMediaContainer = row.querySelector(".index-media-desktop");
                 const currentMedia = row._mediaItems || [];
 
@@ -1268,7 +1331,7 @@
             // ----------------------------------------------------
             const projectSlug = getProjectSlug(row);
             if (projectSlug) {
-                hydrateProjectMedia(row, projectSlug, projectNum);
+                enqueueHydration(row, projectSlug, projectNum, false);
             }
         };
 
