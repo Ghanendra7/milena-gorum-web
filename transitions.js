@@ -171,6 +171,10 @@ function initOsmoBoilerplate() {
         }
     }
 
+    if (typeof window !== "undefined") {
+        window.__mgNormalizeTypography = normalizeWebsiteTypography;
+    }
+
     // -----------------------------------------
     // PAGE INITIALIZATION CONDUCTOR
     // -----------------------------------------

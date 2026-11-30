@@ -1312,6 +1312,9 @@
                         if (slug && list.querySelector(`.index-row[data-slug="${slug}"]`)) return;
                         if (num && list.querySelector(`.index-row[data-project-num="${num}"]`)) return;
 
+                        if (typeof window.__mgNormalizeTypography === "function") {
+                            window.__mgNormalizeTypography(row);
+                        }
                         list.appendChild(row);
                         bindRow(row, rows.length);
                         rows.push(row);

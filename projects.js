@@ -2855,6 +2855,9 @@
                         seenProjectKeys.add(key);
                         card.dataset.uniqueKey = key;
 
+                        if (typeof window.__mgNormalizeTypography === "function") {
+                            window.__mgNormalizeTypography(card);
+                        }
                         prepareCard(card);
                         const clone = card.cloneNode(true);
                         newAddedClones.push(clone);
