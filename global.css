@@ -1446,6 +1446,10 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     color: #000000;
 }
 
+.index-row.is-hovered {
+    transition: none;
+}
+
 /* Dimming: When another row is hovered (Desktop) or expanded (Mobile) */
 .index-list.has-hovered-item .index-row:not(.is-hovered),
 .index-list.has-active-mobile .index-row:not(.is-expanded) {
@@ -1624,6 +1628,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     position: relative;
     z-index: 1;
     color: rgba(255, 255, 255, 0.25);
+    transition: none;
 }
 
 .index-media-desktop .index-media-item:hover,
