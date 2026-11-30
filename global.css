@@ -1838,6 +1838,19 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     color: #000000;
 }
 
+@media (max-width: 767px) {
+    .info-link-list.is-inline {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 0.4em;
+    }
+
+    .info-link-list.is-inline p {
+        margin: 0;
+    }
+}
+
 /* Hide Webflow native pagination bars in SPA galleries */
 .projects-section .w-pagination-wrapper,
 .index-section .w-pagination-wrapper {
