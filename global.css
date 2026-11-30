@@ -1383,9 +1383,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 
 /* Project Details Credits Container & Subtle Ping-Pong Marquee */
 .project-details-container {
-    top: auto !important;
-    bottom: var(--padding, 16px) !important;
-    padding-bottom: 0 !important;
     max-width: 60vw !important;
     overflow: hidden !important;
 }
@@ -1398,11 +1395,11 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     white-space: nowrap !important;
     text-overflow: clip !important;
     overflow: visible !important;
-    display: inline-block !important;
+    display: block !important;
     width: max-content !important;
     max-width: none !important;
     will-change: transform;
-    line-height: normal !important;
+    line-height: 1.2 !important;
     padding-bottom: 4px !important;
     margin-bottom: -4px !important;
 }
