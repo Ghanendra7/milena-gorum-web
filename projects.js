@@ -1854,6 +1854,10 @@
                         targetPos = scrollPos;
                     } else if (isMarqueeDelayed) {
                         currentMarqueeSpeed = 0;
+                        if (!isDragging && !isWheelActive) {
+                            rawTargetPos = scrollPos;
+                            targetPos = scrollPos;
+                        }
                     }
                     const desiredMarqueeSpeed = isPaused ? 0 : BASE_MARQUEE_SPEED;
 
@@ -3158,14 +3162,14 @@
                     if (!img) return Promise.resolve();
                     if (img.complete && img.naturalWidth > 0) return Promise.resolve();
                     if (typeof img.decode === "function") {
-                        const timeoutCap = new Promise((res) => setTimeout(res, 220));
+                        const timeoutCap = new Promise((res) => setTimeout(res, 600));
                         return Promise.race([img.decode(), timeoutCap]).catch(() => { });
                     }
                     return new Promise((res) => {
                         const done = () => res();
                         img.addEventListener("load", done, { once: true, signal });
                         img.addEventListener("error", done, { once: true, signal });
-                        setTimeout(done, 220);
+                        setTimeout(done, 600);
                     });
                 });
             };
