@@ -298,7 +298,7 @@
         const WHEEL_SMOOTH_STAGE2 = 0.09;
         const MIN_LOOP_THRESHOLD = 3;
 
-        const ZOOM_DURATION = 350;
+        const ZOOM_DURATION = 650;
         const HOLD_SPEED_RATE = 0.009;
         const ZOOM_EASING = (t) => 1 - (1 - t) * (1 - t);
 
