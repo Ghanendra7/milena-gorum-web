@@ -485,6 +485,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     aspect-ratio: 16 / 9;
     min-width: calc(var(--card-height, 50vh) * (9 / 16));
     overflow: hidden;
+    contain: layout style;
     background-color: var(--media-bg-color);
 }
 

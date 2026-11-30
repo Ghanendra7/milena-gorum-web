@@ -622,6 +622,7 @@
 
         let holdDirection = 0;
         let holdStartTime = 0;
+        let holdInitialVh = currentVh;
         let isHolding = false;
 
         const triggerSteppedZoom = (dir) => {
@@ -648,6 +649,7 @@
                 try { btn.setPointerCapture?.(e.pointerId); } catch (_) { }
                 holdDirection = dir;
                 holdStartTime = performance.now();
+                holdInitialVh = targetVh;
                 isHolding = false;
             };
 
@@ -658,16 +660,20 @@
                         btn.releasePointerCapture(e.pointerId);
                     }
                 } catch (_) { }
-                if (!isHolding) {
+                const wasHolding = isHolding;
+                holdDirection = 0;
+                isHolding = false;
+
+                if (!wasHolding || Math.abs(targetVh - holdInitialVh) < 1.5) {
+                    targetVh = holdInitialVh;
                     triggerSteppedZoom(dir);
                 } else {
                     try { sessionStorage.setItem(STORAGE_KEY, targetVh.toFixed(2)); } catch (_) { }
+                    measureDesktopMetrics({ preserveAnchor: true });
                     if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
                         startHeaderMarquee(trackCards[hoveredCardIndex]);
                     }
                 }
-                holdDirection = 0;
-                isHolding = false;
             };
 
             btn.addEventListener("pointerdown", startHold, { signal });
@@ -843,7 +849,8 @@
             const {
                 preserveAnchor = true,
                 forceInitialReset = false,
-                customAnchor = null
+                customAnchor = null,
+                skipOverflowCheck = false
             } = options;
 
             const shouldCaptureAnchor = !forceInitialReset &&
@@ -855,9 +862,11 @@
             const prevSetWidth = singleSetWidth;
             cachedCardMetrics = new Array(total);
             const overflowUpdates = [];
+            const canReuseSet0 = isDesktopInfinite && total > activeFilteredCount && activeFilteredCount > 0;
+            const measureLimit = canReuseSet0 ? activeFilteredCount : total;
 
-            // Pass 1: Read-only layout measurements (avoids interleaved read/write reflow thrashing)
-            for (let i = 0; i < total; i++) {
+            // Pass 1: Read-only layout measurements (only Set 0 when infinite loop, avoids 100+ cloned reads)
+            for (let i = 0; i < measureLimit; i++) {
                 const card = trackCards[i];
                 let refs = card._cachedRefs;
                 if (!refs) {
@@ -885,13 +894,44 @@
                     fullHeaderWidth
                 };
 
-                if (textsWrap && client) {
+                if (!skipOverflowCheck && textsWrap && client) {
                     const clientWidth = Math.ceil(client.scrollWidth || client.getBoundingClientRect().width);
                     const containerWidth = textsWrap.clientWidth;
                     const shouldOverflow = clientWidth >= containerWidth - 6;
                     if (card._isOverflowing !== shouldOverflow) {
                         card._isOverflowing = shouldOverflow;
-                        overflowUpdates.push({ card, textsWrap, shouldOverflow });
+                        overflowUpdates.push({ textsWrap, shouldOverflow });
+                    }
+                }
+            }
+
+            if (canReuseSet0) {
+                const setStride = trackCards[activeFilteredCount].offsetLeft - cachedCardMetrics[0].left;
+                for (let i = activeFilteredCount; i < total; i++) {
+                    const setIdx = Math.floor(i / activeFilteredCount);
+                    const baseIdx = i % activeFilteredCount;
+                    const base = cachedCardMetrics[baseIdx];
+                    cachedCardMetrics[i] = {
+                        left: base.left + setIdx * setStride,
+                        width: base.width,
+                        baseHeaderWidth: base.baseHeaderWidth,
+                        fullHeaderWidth: base.fullHeaderWidth
+                    };
+                    if (!skipOverflowCheck) {
+                        const card = trackCards[i];
+                        const baseCard = trackCards[baseIdx];
+                        if (baseCard && card._isOverflowing !== baseCard._isOverflowing) {
+                            let refs = card._cachedRefs;
+                            if (!refs) {
+                                const textsWrap = card.querySelector(".project-texts-wrap");
+                                refs = { textsWrap };
+                                card._cachedRefs = refs;
+                            }
+                            if (refs.textsWrap) {
+                                card._isOverflowing = Boolean(baseCard._isOverflowing);
+                                overflowUpdates.push({ textsWrap: refs.textsWrap, shouldOverflow: card._isOverflowing });
+                            }
+                        }
                     }
                 }
             }
@@ -971,6 +1011,8 @@
                 }
 
                 if (
+                    !isZoomAnimating &&
+                    holdDirection === 0 &&
                     isGalleryRevealed &&
                     singleSetWidth > 0 &&
                     currentSetCount < 16 &&
@@ -1756,7 +1798,7 @@
                     }
                 }
 
-                if (holdDirection !== 0 && now - holdStartTime >= 180) {
+                if (holdDirection !== 0 && now - holdStartTime >= 300) {
                     isHolding = true;
                     isZoomAnimating = false;
                     targetVh = Math.max(
@@ -1765,7 +1807,7 @@
                     );
                     currentVh = targetVh;
                     updateZoomUI(currentVh);
-                    measureDesktopMetrics({ preserveAnchor: true });
+                    measureDesktopMetrics({ preserveAnchor: true, skipOverflowCheck: true });
                     checkHeaderCollisions();
                 }
                 else if (isZoomAnimating) {
@@ -1775,7 +1817,7 @@
 
                     currentVh = zoomStartVh + (targetVh - zoomStartVh) * eased;
                     updateZoomUI(currentVh);
-                    measureDesktopMetrics({ preserveAnchor: true });
+                    measureDesktopMetrics({ preserveAnchor: true, skipOverflowCheck: progress < 1 });
                     checkHeaderCollisions();
 
                     if (progress >= 1) {
