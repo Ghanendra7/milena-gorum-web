@@ -986,6 +986,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 
 .thumb-seq-label {
     line-height: normal !important;
+    margin-bottom: 3px !important;
 }
 
 .thumb-swiper .swiper-wrapper {
