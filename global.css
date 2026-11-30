@@ -238,20 +238,12 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 
 .home-slide {
     flex: 0 0 auto !important;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
-    -webkit-transform: translate3d(0, 0, 0);
-    transform: translate3d(0, 0, 0);
 }
 
 .home-media-wrap {
     aspect-ratio: 16 / 9;
     /* background-color: var(--media-bg-color); */
     background-color: #0d0d0d;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
-    -webkit-transform: translate3d(0, 0, 0);
-    transform: translate3d(0, 0, 0);
 }
 
 /* Desktop Full-Screen Toggle ON (102vw) */

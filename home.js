@@ -38,7 +38,7 @@
 
     const MINIMUM_LOADER_TIME = 350;
     const MAX_SAFETY_TIME = 800;
-    const MAX_ACTIVE_DECODERS = 8;
+    const MAX_ACTIVE_DECODERS = 4;
 
     const BASE_MARQUEE_SPEED = 0.55;
     const MARQUEE_DECEL_RATE = 0.16;
@@ -743,7 +743,7 @@
       if (!slideMetrics.length) return;
       if (window.__mgIsTransitioning) return;
 
-      const BUFFER = 250;
+      const BUFFER = 150;
       const screenLeftBound = -BUFFER;
       const screenRightBound = viewportW + BUFFER;
 
@@ -979,6 +979,8 @@
     }, { signal });
 
     let lastActiveCheck = 0;
+    let lastVideoCheck = 0;
+    let lastRenderedX = null;
 
     function rafLoop(now) {
       if (window.__mgIsTransitioning) {
@@ -1039,12 +1041,20 @@
           currentX += (targetX - currentX) * mobileAlpha;
         }
 
-        track.style.transform = "translate3d(" + currentX.toFixed(2) + "px, 0, 0)";
+        if (lastRenderedX === null || Math.abs(currentX - lastRenderedX) >= 0.01) {
+          lastRenderedX = currentX;
+          track.style.transform = "translate3d(" + currentX.toFixed(2) + "px, 0, 0)";
+        }
 
-        if (!window.__mgIsTransitioning && (isDragging || now - lastActiveCheck > 100)) {
-          lastActiveCheck = now;
-          updateActiveProject(false);
-          manageVideoPlayback();
+        if (!window.__mgIsTransitioning) {
+          if (isDragging || now - lastActiveCheck > 100) {
+            lastActiveCheck = now;
+            updateActiveProject(false);
+          }
+          if (now - lastVideoCheck > 100) {
+            lastVideoCheck = now;
+            manageVideoPlayback();
+          }
         }
       }
 

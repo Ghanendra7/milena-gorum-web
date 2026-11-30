@@ -602,7 +602,7 @@
         let hasMarqueeMoved = false;
 
         const updateZoomUI = (vh) => {
-            document.documentElement.style.setProperty("--card-height", `${vh.toFixed(2)}vh`);
+            (track || section).style.setProperty("--card-height", `${vh.toFixed(2)}vh`);
             section.classList.toggle("is-min-size", vh <= MIN_DETAIL_THRESHOLD);
             if (btnPlus) btnPlus.classList.toggle("is-disabled", vh >= MAX_VH - 0.2);
             if (btnMinus) btnMinus.classList.toggle("is-disabled", vh <= MIN_VH + 0.2);
@@ -645,18 +645,23 @@
             const startHold = (e) => {
                 if (isMobileLayout()) return;
                 e.preventDefault();
+                try { btn.setPointerCapture?.(e.pointerId); } catch (_) { }
                 holdDirection = dir;
                 holdStartTime = performance.now();
                 isHolding = false;
             };
 
-            const endHold = () => {
+            const endHold = (e) => {
                 if (holdDirection !== dir) return;
-                const elapsed = performance.now() - holdStartTime;
-                if (elapsed < 180 && !isHolding) {
+                try {
+                    if (e && e.pointerId !== undefined && btn.hasPointerCapture?.(e.pointerId)) {
+                        btn.releasePointerCapture(e.pointerId);
+                    }
+                } catch (_) { }
+                if (!isHolding) {
                     triggerSteppedZoom(dir);
                 } else {
-                    sessionStorage.setItem(STORAGE_KEY, targetVh.toFixed(2));
+                    try { sessionStorage.setItem(STORAGE_KEY, targetVh.toFixed(2)); } catch (_) { }
                     if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
                         startHeaderMarquee(trackCards[hoveredCardIndex]);
                     }
@@ -666,9 +671,9 @@
             };
 
             btn.addEventListener("pointerdown", startHold, { signal });
+            btn.addEventListener("pointerup", endHold, { signal });
             window.addEventListener("pointerup", endHold, { signal });
             window.addEventListener("pointercancel", endHold, { signal });
-            btn.addEventListener("mouseleave", endHold, { signal });
         };
 
         bindZoomButton(btnPlus, 1);
@@ -849,14 +854,26 @@
 
             const prevSetWidth = singleSetWidth;
             cachedCardMetrics = new Array(total);
+            const overflowUpdates = [];
 
+            // Pass 1: Read-only layout measurements (avoids interleaved read/write reflow thrashing)
             for (let i = 0; i < total; i++) {
                 const card = trackCards[i];
-                card.dataset.trackIdx = String(i);
+                let refs = card._cachedRefs;
+                if (!refs) {
+                    const textsWrap = card.querySelector(".project-texts-wrap");
+                    refs = {
+                        header: card.querySelector(".project-header"),
+                        clientEl: card.querySelector(".project-client") || card.querySelector(".project-number-text, .project-num, .project-number"),
+                        textsWrap,
+                        client: textsWrap ? textsWrap.querySelector(".project-client") : null
+                    };
+                    card._cachedRefs = refs;
+                }
+
                 const left = card.offsetLeft;
                 const width = card.offsetWidth;
-                const header = card.querySelector(".project-header");
-                const clientEl = card.querySelector(".project-client") || card.querySelector(".project-number-text, .project-num, .project-number");
+                const { header, clientEl, textsWrap, client } = refs;
 
                 const fullHeaderWidth = header ? Math.min(header.offsetWidth, width) : 0;
                 const baseHeaderWidth = clientEl ? Math.min(clientEl.offsetLeft + clientEl.offsetWidth, width) : fullHeaderWidth;
@@ -868,19 +885,28 @@
                     fullHeaderWidth
                 };
 
-                const textsWrap = card.querySelector(".project-texts-wrap");
-                if (textsWrap) {
-                    const client = textsWrap.querySelector(".project-client");
-                    if (client) {
-                        const clientWidth = Math.ceil(client.scrollWidth || client.getBoundingClientRect().width);
-                        const containerWidth = textsWrap.clientWidth;
-                        if (clientWidth >= containerWidth - 6) {
-                            textsWrap.classList.add("is-overflowing");
-                        } else {
-                            textsWrap.classList.remove("is-overflowing");
-                        }
+                if (textsWrap && client) {
+                    const clientWidth = Math.ceil(client.scrollWidth || client.getBoundingClientRect().width);
+                    const containerWidth = textsWrap.clientWidth;
+                    const shouldOverflow = clientWidth >= containerWidth - 6;
+                    if (card._isOverflowing !== shouldOverflow) {
+                        card._isOverflowing = shouldOverflow;
+                        overflowUpdates.push({ card, textsWrap, shouldOverflow });
                     }
                 }
+            }
+
+            // Pass 2: Batched DOM writes
+            for (let i = 0; i < total; i++) {
+                const card = trackCards[i];
+                const idxStr = String(i);
+                if (card.dataset.trackIdx !== idxStr) {
+                    card.dataset.trackIdx = idxStr;
+                }
+            }
+            for (let i = 0; i < overflowUpdates.length; i++) {
+                const u = overflowUpdates[i];
+                u.textsWrap.classList.toggle("is-overflowing", u.shouldOverflow);
             }
 
             initialFirstCardIndex = isDesktopInfinite && total > activeFilteredCount ? activeFilteredCount : 0;
@@ -1741,7 +1767,6 @@
                     updateZoomUI(currentVh);
                     measureDesktopMetrics({ preserveAnchor: true });
                     checkHeaderCollisions();
-                    sessionStorage.setItem(STORAGE_KEY, targetVh.toFixed(2));
                 }
                 else if (isZoomAnimating) {
                     const elapsed = now - zoomStartTime;
