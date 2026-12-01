@@ -511,7 +511,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 
-.project-card.is-hovered.is-video-playing .project-video-embed {
+.project-card.is-video-playing .project-video-embed {
     visibility: visible;
     opacity: 1;
 }
