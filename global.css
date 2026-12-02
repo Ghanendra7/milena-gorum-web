@@ -1793,6 +1793,17 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     }
 }
 
+@media (max-width: 479px) {
+    .index-col-num {
+        width: 44px !important;
+        min-width: 44px !important;
+    }
+
+    .index-media-mobile {
+        min-width: 44px !important;
+    }
+}
+
 
 
 /* ==========================================================================
