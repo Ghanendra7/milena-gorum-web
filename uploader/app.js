@@ -507,7 +507,6 @@
             project: {
               name,
               slug: slugify(els.editProjSlug.value || name) || p.slug,
-              sequence: els.editProjSeq.value.trim() === "" ? null : Number(els.editProjSeq.value),
               subtitle: els.editProjSubtitle.value.trim(),
               details: els.editProjDetails.value,
               projectType: els.editProjType.value,
@@ -733,7 +732,7 @@
   function updateProjectMeta() {
     const p = getSelectedProject();
     if (!p) return;
-    els.editorProjNumBadge.textContent = p.sequence !== "" ? `#${padTwo(p.sequence)}` : "--";
+    els.editorProjNumBadge.textContent = !p.isDraft && p.sequence !== "" ? `#${padTwo(p.sequence)}` : "--";
     els.editorProjHeading.textContent = p.subtitle && p.subtitle !== p.name ? `${p.name} — ${p.subtitle}` : p.name;
     els.topbarTitle.textContent = p.name;
     els.projectStatusPill.textContent = p.isDraft ? "Draft" : "Live";
@@ -877,7 +876,6 @@
           project: {
             name,
             slug: slugify(els.editProjSlug.value || name) || p.slug,
-            sequence: els.editProjSeq.value.trim() === "" ? null : Number(els.editProjSeq.value),
             subtitle: els.editProjSubtitle.value.trim(),
             details: els.editProjDetails.value,
             projectType: els.editProjType.value,
@@ -2035,7 +2033,14 @@
   }
 
   function resetOrderDrafts() {
-    state.orderDraftAll = state.projects.map((p) => p.id);
+    state.orderDraftAll = [...state.projects]
+      .sort((a, b) =>
+        (a.name || "").trim().localeCompare((b.name || "").trim(), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      )
+      .map((p) => p.id);
     state.orderDraftHome = state.projects
       .filter((p) => p.featured)
       .sort((a, b) => {
@@ -2048,13 +2053,8 @@
   }
 
   function getOrderChanges() {
-    if (state.orderMode === "info") return [];
+    if (state.orderMode !== "home") return [];
     const byId = new Map(state.projects.map((p) => [p.id, p]));
-    if (state.orderMode === "all") {
-      return state.orderDraftAll
-        .map((id, idx) => ({ p: byId.get(id), newNum: idx + 1 }))
-        .filter(({ p, newNum }) => p && Number(p.sequence) !== newNum);
-    }
     return state.orderDraftHome
       .map((id, idx) => ({ p: byId.get(id), newNum: idx + 1 }))
       .filter(({ p, newNum }) => p && Number(p.featuredSequence) !== newNum);
@@ -2247,32 +2247,19 @@
     const filtersActive = hasActiveDirFilters();
     els.clearDirFiltersBtn.hidden = !filtersActive;
     if (els.dirAutoSortGroup) {
-      els.dirAutoSortGroup.hidden = isHomeMode || filtersActive;
-    }
-
-    const sortMode = els.dirSortSelect ? els.dirSortSelect.value : "manual";
-    const isManualSort = sortMode === "manual";
-
-    if (els.dirSortSelect) {
-      els.dirSortSelect.disabled = state.projectSelectMode;
+      els.dirAutoSortGroup.hidden = true;
     }
 
     if (state.projectSelectMode) {
       els.dirOrderHint.textContent = "Select projects to delete, or click 'Select All' to choose all visible projects.";
     } else if (filtersActive) {
-      els.dirOrderHint.textContent = "Clear filters to drag-and-drop reorder Project Numbers.";
+      els.dirOrderHint.textContent = "Showing filtered projects (sorted A–Z). Clear filters to view all.";
     } else if (isHomeMode) {
       els.dirOrderHint.textContent =
         "Drag rows to reorder Homepage Featured projects. Homepage displays up to 12 items sorted by Featured sequence.";
-    } else if (sortMode === "alpha") {
-      els.dirOrderHint.textContent =
-        "Sorted A to Z. Project numbers (#01–#41) have updated. Click 'Save Order' to publish live, or switch to 'Manual' to drag and fine-tune.";
-    } else if (sortMode === "newest") {
-      els.dirOrderHint.textContent =
-        "Sorted by Newest first. Project numbers (#01–#41) have updated. Click 'Save Order' to publish live, or switch to 'Manual' to drag and fine-tune.";
     } else {
       els.dirOrderHint.textContent =
-        "Drag rows to reorder Project Numbers, edit Title / Sub-title / Credits inline, or click any project to manage its gallery & upload media.";
+        "Sorted A–Z automatically (live projects are numbered 01–N with no gaps). Edit Title / Sub-title / Credits inline, or click any project to manage its gallery.";
     }
 
     const sourceIds = isHomeMode ? state.orderDraftHome : state.orderDraftAll;
@@ -2292,18 +2279,19 @@
       return;
     }
 
-    const canReorder = !state.projectSelectMode && !filtersActive && (isHomeMode || isManualSort);
+    const canReorder = !state.projectSelectMode && isHomeMode;
 
     visibleIds.forEach((id) => {
       const p = byId.get(id);
       const listIdx = sourceIds.indexOf(id);
       const targetNum = listIdx + 1;
       const oldNum = isHomeMode ? p.featuredSequence : p.sequence;
-      const numChanged = Number(oldNum) !== targetNum;
+      const numChanged = isHomeMode && Number(oldNum) !== targetNum;
       const isSelected = state.selectedProjectIds.has(id);
+      const showHandle = !state.projectSelectMode && isHomeMode;
 
       const row = document.createElement("div");
-      row.className = `project-row${canReorder ? " is-draggable" : ""}${state.projectSelectMode ? " is-select-mode" : ""}${isSelected ? " is-selected" : ""}`;
+      row.className = `project-row${canReorder ? " is-draggable" : ""}${!state.projectSelectMode && !showHandle ? " is-no-handle" : ""}${state.projectSelectMode ? " is-select-mode" : ""}${isSelected ? " is-selected" : ""}`;
       row.draggable = canReorder;
 
       row.addEventListener("focusin", (e) => {
@@ -2424,21 +2412,24 @@
           }
           updateProjectSelectionUI(visibleIds);
         });
-      } else {
+      } else if (isHomeMode) {
         const handle = document.createElement("div");
         handle.className = "project-row-handle";
-        handle.title = canReorder
-          ? "Drag to reorder"
-          : !isManualSort
-            ? "Switch to Manual to drag and reorder"
-            : "Clear filters to drag";
-        handle.textContent = canReorder ? "⋮⋮" : "·";
+        handle.title = "Drag to reorder";
+        handle.textContent = "⋮⋮";
         row.appendChild(handle);
       }
 
       const numCell = document.createElement("div");
       numCell.className = "project-row-num";
-      numCell.textContent = `#${padTwo(targetNum)}`;
+      if (isHomeMode) {
+        numCell.textContent = `#${padTwo(targetNum)}`;
+      } else if (p.isDraft || p.sequence === "" || p.sequence === null || p.sequence === undefined) {
+        numCell.textContent = "—";
+        numCell.classList.add("is-draft-num");
+      } else {
+        numCell.textContent = padTwo(p.sequence);
+      }
       row.appendChild(numCell);
 
       const thumbBtn = document.createElement("button");
@@ -2527,10 +2518,9 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action, projectId: p.id, fieldMapOverride: state.fieldOverride }),
           });
-          p.isDraft = !p.isDraft;
-          statusBtn.textContent = p.isDraft ? "Draft" : "Live";
-          statusBtn.className = `meta-pill meta-pill-btn ${p.isDraft ? "is-draft" : "is-live"}`;
-          showBanner(p.isDraft ? `Moved "${p.name}" to Draft.` : `Published "${p.name}" & its slides live.`, "ok");
+          const wasDraft = p.isDraft;
+          await loadBootstrap();
+          showBanner(wasDraft ? `Published "${p.name}" & its slides live.` : `Moved "${p.name}" to Draft.`, "ok");
         } catch (err) {
           showBanner(err.message, "err");
         } finally {
@@ -2583,6 +2573,7 @@
           inlineSaveBtn.hidden = true;
           return;
         }
+        const renamed = nextName !== p.name;
         inlineSaveBtn.disabled = true;
         const ok = await inlinePatchProjectRow(
           p,
@@ -2595,6 +2586,9 @@
           subInput.title = nextSub || "Sub-title";
           detailsInput.title = nextDetails || "Credits";
           inlineSaveBtn.hidden = true;
+          if (renamed) {
+            await loadBootstrap();
+          }
         }
       };
 
@@ -3776,7 +3770,7 @@
           project: {
             name: els.newProjName.value.trim(),
             slug: slugify(els.newProjSlug.value || els.newProjName.value),
-            sequence: els.newProjSeq.value.trim() === "" ? null : Number(els.newProjSeq.value),
+            sequence: null,
             subtitle: els.newProjSubtitle.value.trim(),
             details: els.newProjDetails.value,
             projectType: els.newProjType.value,

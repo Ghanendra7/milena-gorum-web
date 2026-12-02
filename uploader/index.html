@@ -102,7 +102,7 @@
           <div class="dir-toolbar-footer">
             <p id="dirOrderHint" class="field-hint"></p>
             <div class="dir-toolbar-right">
-              <label id="dirAutoSortGroup" class="dir-auto-sort" for="dirSortSelect">
+              <label id="dirAutoSortGroup" class="dir-auto-sort" for="dirSortSelect" hidden>
                 <span class="muted">Projects Order</span>
                 <select id="dirSortSelect" aria-label="Projects order">
                   <option value="manual">Manual</option>
@@ -228,7 +228,7 @@
               <select id="editProjType"></select>
             </div>
 
-            <div class="field">
+            <div class="field" hidden>
               <label for="editProjSeq">Project Number</label>
               <input id="editProjSeq" type="number" step="1" placeholder="e.g. 1" />
             </div>
@@ -409,7 +409,7 @@
             <label for="newProjSlug">Slug *</label>
             <input id="newProjSlug" type="text" required placeholder="project-slug" />
           </div>
-          <div class="field">
+          <div class="field" hidden>
             <label for="newProjSeq">Project Number</label>
             <input id="newProjSeq" type="number" step="1" placeholder="e.g. 1" />
           </div>

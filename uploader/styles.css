@@ -868,6 +868,10 @@ textarea::placeholder {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
+.project-row.is-no-handle {
+  grid-template-columns: 36px 65px minmax(280px, 1fr) 130px auto auto;
+}
+
 .project-row:hover {
   border-color: var(--border-strong);
 }
@@ -930,8 +934,14 @@ textarea::placeholder {
 
 .project-row-num {
   font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  opacity: 0.78;
+}
+
+.project-row-num.is-draft-num {
+  opacity: 0.45;
 }
 
 .row-open-thumb {

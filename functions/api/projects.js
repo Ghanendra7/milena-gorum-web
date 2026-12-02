@@ -12,6 +12,71 @@ import {
   webflowRequest,
 } from "../../shared/webflow.js";
 
+/**
+ * Number all live (non-draft) projects 1..M alphabetically by name and clear sequence on drafts.
+ */
+async function syncAlphabeticalLiveSequences(env, projectsCollectionId, pFields, publishMode = "live") {
+  if (!pFields?.sequence) return { updatedCount: 0, publishedCount: 0, liveCount: 0 };
+
+  const allProjects = await listAllCollectionItems(env, projectsCollectionId);
+  const liveProjects = allProjects
+    .filter((p) => !p.isDraft)
+    .sort((a, b) => {
+      const nameA = String(a?.fieldData?.name || "").trim();
+      const nameB = String(b?.fieldData?.name || "").trim();
+      return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: "base" });
+    });
+  const draftProjects = allProjects.filter((p) => p.isDraft);
+
+  const patchItems = [];
+  const liveIdsToPublish = [];
+
+  liveProjects.forEach((proj, idx) => {
+    const targetSeq = idx + 1;
+    const raw = proj?.fieldData?.[pFields.sequence];
+    const hasNum = raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw));
+    if (!hasNum || Number(raw) !== targetSeq) {
+      patchItems.push({
+        id: proj.id,
+        fieldData: { [pFields.sequence]: targetSeq },
+      });
+      liveIdsToPublish.push(proj.id);
+    }
+  });
+
+  for (const draft of draftProjects) {
+    const raw = draft?.fieldData?.[pFields.sequence];
+    if (raw !== null && raw !== undefined && raw !== "") {
+      patchItems.push({
+        id: draft.id,
+        fieldData: { [pFields.sequence]: null },
+      });
+    }
+  }
+
+  for (const chunk of chunkArray(patchItems, 100)) {
+    await webflowRequest(
+      env,
+      `/collections/${projectsCollectionId}/items`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ items: chunk }),
+      }
+    );
+  }
+
+  let publishedCount = 0;
+  if (publishMode === "live" && liveIdsToPublish.length > 0) {
+    publishedCount = await publishCollectionItems(env, projectsCollectionId, liveIdsToPublish);
+  }
+
+  return {
+    updatedCount: patchItems.length,
+    publishedCount,
+    liveCount: liveProjects.length,
+  };
+}
+
 export async function onRequestPost({ request, env }) {
   const authError = await requireAuth(request, env);
   if (authError) return authError;
@@ -63,6 +128,9 @@ export async function onRequestPost({ request, env }) {
         (pFields.gallery && projectFieldBySlug.get(pFields.gallery)?.isRequired && (!Array.isArray(fieldData[pFields.gallery]) || !fieldData[pFields.gallery].length));
 
       const mustCreateAsDraft = Boolean(data.isDraft) || missingRequiredMediaRefs;
+      if (mustCreateAsDraft && pFields.sequence) {
+        fieldData[pFields.sequence] = null;
+      }
       const created = await webflowRequest(
         env,
         `/collections/${projectsCollection.id}/items`,
@@ -79,6 +147,10 @@ export async function onRequestPost({ request, env }) {
       if (publishMode === "live" && !mustCreateAsDraft && created?.id) {
         await publishCollectionItems(env, projectsCollection.id, [created.id]);
         published = true;
+      }
+
+      if (!mustCreateAsDraft) {
+        await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, publishMode);
       }
 
       return jsonResponse({
@@ -133,6 +205,10 @@ export async function onRequestPost({ request, env }) {
           await publishCollectionItems(env, projectsCollection.id, [projectId]);
           published = true;
         }
+      }
+
+      if (data.name !== undefined || typeof data.isDraft === "boolean") {
+        await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, publishMode);
       }
 
       return jsonResponse({
@@ -240,11 +316,13 @@ export async function onRequestPost({ request, env }) {
       }
 
       await publishCollectionItems(env, projectsCollection.id, [projectId]);
+      const seqSync = await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, "live");
 
       return jsonResponse({
         action: "publish",
         projectId,
         publishedMediaCount: mediaIdsToPublish.length,
+        sequenceUpdatedCount: seqSync.updatedCount,
       });
     }
 
@@ -261,8 +339,13 @@ export async function onRequestPost({ request, env }) {
         }
       );
       await unpublishCollectionItem(env, projectsCollection.id, projectId);
+      const seqSync = await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, "live");
 
-      return jsonResponse({ action: "unpublish", projectId });
+      return jsonResponse({
+        action: "unpublish",
+        projectId,
+        sequenceUpdatedCount: seqSync.updatedCount,
+      });
     }
 
     if (action === "delete") {
@@ -353,6 +436,10 @@ export async function onRequestPost({ request, env }) {
           allMedia,
           mFields
         ));
+      }
+
+      if (targetProjects.some((p) => !p.isDraft)) {
+        await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, "live");
       }
 
       return jsonResponse({
@@ -447,6 +534,15 @@ export async function onRequestPost({ request, env }) {
         deletedSource,
         deleteError,
         publishedProjectsCount: touchedProjectIdsToPublish.length,
+      });
+    }
+
+    if (action === "sync-alpha-order") {
+      const seqSync = await syncAlphabeticalLiveSequences(env, projectsCollection.id, pFields, publishMode);
+      return jsonResponse({
+        action: "sync-alpha-order",
+        ...seqSync,
+        publishMode,
       });
     }
 
