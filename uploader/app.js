@@ -2291,7 +2291,7 @@
       const showHandle = !state.projectSelectMode && isHomeMode;
 
       const row = document.createElement("div");
-      row.className = `project-row${canReorder ? " is-draggable" : ""}${!state.projectSelectMode && !showHandle ? " is-no-handle" : ""}${state.projectSelectMode ? " is-select-mode" : ""}${isSelected ? " is-selected" : ""}`;
+      row.className = `project-row${canReorder ? " is-draggable" : ""}${!state.projectSelectMode && !showHandle ? " is-no-handle" : ""}${isHomeMode ? " is-no-num" : ""}${state.projectSelectMode ? " is-select-mode" : ""}${isSelected ? " is-selected" : ""}`;
       row.draggable = canReorder;
 
       row.addEventListener("focusin", (e) => {
@@ -2420,17 +2420,17 @@
         row.appendChild(handle);
       }
 
-      const numCell = document.createElement("div");
-      numCell.className = "project-row-num";
-      if (isHomeMode) {
-        numCell.textContent = `#${padTwo(targetNum)}`;
-      } else if (p.isDraft || p.sequence === "" || p.sequence === null || p.sequence === undefined) {
-        numCell.textContent = "—";
-        numCell.classList.add("is-draft-num");
-      } else {
-        numCell.textContent = padTwo(p.sequence);
+      if (!isHomeMode) {
+        const numCell = document.createElement("div");
+        numCell.className = "project-row-num";
+        if (p.isDraft || p.sequence === "" || p.sequence === null || p.sequence === undefined) {
+          numCell.textContent = "—";
+          numCell.classList.add("is-draft-num");
+        } else {
+          numCell.textContent = padTwo(p.sequence);
+        }
+        row.appendChild(numCell);
       }
-      row.appendChild(numCell);
 
       const thumbBtn = document.createElement("button");
       thumbBtn.type = "button";

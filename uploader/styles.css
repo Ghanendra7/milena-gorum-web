@@ -872,6 +872,10 @@ textarea::placeholder {
   grid-template-columns: 36px 65px minmax(280px, 1fr) 130px auto auto;
 }
 
+.project-row.is-no-num {
+  grid-template-columns: 20px 65px minmax(280px, 1fr) 130px auto auto;
+}
+
 .project-row:hover {
   border-color: var(--border-strong);
 }
@@ -1713,6 +1717,14 @@ textarea::placeholder {
 
   .project-row {
     grid-template-columns: 20px 46px 50px 1fr;
+  }
+
+  .project-row.is-no-handle {
+    grid-template-columns: 36px 50px 1fr;
+  }
+
+  .project-row.is-no-num {
+    grid-template-columns: 20px 50px 1fr;
   }
 
   .project-row-inputs {
