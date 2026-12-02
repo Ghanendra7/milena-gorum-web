@@ -2247,7 +2247,7 @@
     const filtersActive = hasActiveDirFilters();
     els.clearDirFiltersBtn.hidden = !filtersActive;
     if (els.dirAutoSortGroup) {
-      els.dirAutoSortGroup.hidden = true;
+      els.dirAutoSortGroup.hidden = isHomeMode || filtersActive;
     }
 
     const sortMode = els.dirSortSelect ? els.dirSortSelect.value : "manual";
