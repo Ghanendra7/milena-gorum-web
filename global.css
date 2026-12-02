@@ -1828,22 +1828,24 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     transition: color 0.25s cubic-bezier(0.25, 1, 0.5, 1);
 }
 
-/* When any link is hovered: dim plain text items and sibling links to var(--grey) */
-.info-link-list:has(a:hover) {
-    color: var(--grey, #ababab);
-}
+@media (hover: hover) and (pointer: fine) {
+    /* When any link is hovered: dim plain text items and sibling links to var(--grey) */
+    .info-link-list:has(a:hover) {
+        color: var(--grey, #ababab);
+    }
 
-/* When the link is the only item in the list, keep parent solid black (prevents single-link hover flicker) */
-.info-link-list:has(a:only-child:hover) {
-    color: #000000;
-}
+    /* When the link is the only item in the list, keep parent solid black (prevents single-link hover flicker) */
+    .info-link-list:has(a:only-child:hover) {
+        color: #000000;
+    }
 
-.info-link-list:has(a:hover) a:not(:hover) {
-    color: var(--grey, #ababab);
-}
+    .info-link-list:has(a:hover) a:not(:hover) {
+        color: var(--grey, #ababab);
+    }
 
-.info-link-list a:hover {
-    color: #000000;
+    .info-link-list a:hover {
+        color: #000000;
+    }
 }
 
 @media (max-width: 767px) {
