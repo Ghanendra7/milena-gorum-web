@@ -13,6 +13,7 @@
     let projectsMobileVideoTimer = null;
     let projectsVideoSyncTimer = null;
     let projectsPreloadTimer = null;
+    let projectsOverflowTimer = null;
     let aspectPersistTimer = null;
     let mobileMainSwiper = null;
     let activeHeaderMarqueeTimeline = null;
@@ -817,6 +818,7 @@
         let mountedEnd = -1;
         let mountedMinLeft = 0;
         let mountedMaxRight = 0;
+        let trackOriginX = 0;
         const mountedCardsSet = new Set();
 
         const preloadedUniqueKeys = new Set();
@@ -926,10 +928,23 @@
             }
         };
 
+        const scheduleOverflowCheck = () => {
+            if (projectsOverflowTimer) return;
+            projectsOverflowTimer = setTimeout(() => {
+                projectsOverflowTimer = null;
+                if (!projectsScope || isMobileLayout()) return;
+                if (isTrackCoastingOrMoving()) {
+                    scheduleOverflowCheck();
+                    return;
+                }
+                checkMountedCardOverflow(Array.from(mountedCardsSet));
+            }, 80);
+        };
+
         const syncMountedWindow = (force = false, skipOverflowCheck = false) => {
             if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
             const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
-            const hyst = Math.max(400, viewportW * 0.55);
+            const hyst = 220;
 
             if (
                 !force &&
@@ -940,7 +955,7 @@
                 return;
             }
 
-            const buffer = Math.max(900, viewportW * 1.4);
+            const buffer = Math.max(1200, viewportW * 1.75);
             const [winStart, winEnd] = findMetricRange(scrollPos - buffer, scrollPos + viewportW + buffer);
             if (winStart === -1) return;
 
@@ -968,15 +983,18 @@
                 }
             });
 
+            // Keep track local coordinates compact near 0..~5000px for Safari's layer tree
+            trackOriginX = cachedCardMetrics[winStart].left;
+
             // 2. Mount / update positions for cards inside window
             const frag = document.createDocumentFragment();
             let hasNewNodes = false;
-            const newlyMounted = [];
             for (let i = winStart; i <= winEnd; i++) {
                 const card = trackCards[i];
                 const m = cachedCardMetrics[i];
                 if (!card || !m) continue;
-                const leftStr = `${m.left.toFixed(2)}px`;
+                const relLeft = m.left - trackOriginX;
+                const leftStr = `${relLeft.toFixed(2)}px`;
                 const widthStr = `${m.width.toFixed(2)}px`;
                 if (card._appliedLeft !== leftStr) {
                     card._appliedLeft = leftStr;
@@ -994,10 +1012,24 @@
                         if (img.getAttribute("loading") !== "eager") {
                             img.setAttribute("loading", "eager");
                         }
+                        if (!img._mgDecoded && typeof img.decode === "function") {
+                            const markDecoded = () => {
+                                img._mgDecoded = true;
+                            };
+                            if (img.complete && img.naturalWidth > 0) {
+                                img.decode().then(markDecoded).catch(() => { });
+                            } else if (!img._hasDecodeBind) {
+                                img._hasDecodeBind = true;
+                                img.addEventListener("load", () => {
+                                    if (!img._mgDecoded && typeof img.decode === "function") {
+                                        img.decode().then(markDecoded).catch(() => { });
+                                    }
+                                }, { once: true, signal });
+                            }
+                        }
                     }
                     frag.appendChild(card);
                     hasNewNodes = true;
-                    newlyMounted.push(card);
                 }
             }
             if (hasNewNodes) {
@@ -1010,14 +1042,18 @@
             mountedMaxRight = cachedCardMetrics[winEnd].left + cachedCardMetrics[winEnd].width;
 
             if (!skipOverflowCheck) {
-                checkMountedCardOverflow(force ? Array.from(mountedCardsSet) : newlyMounted);
+                if (force && !isTrackCoastingOrMoving()) {
+                    checkMountedCardOverflow(Array.from(mountedCardsSet));
+                } else if (hasNewNodes) {
+                    scheduleOverflowCheck();
+                }
             }
         };
 
         const syncTrackTransform = () => {
-            track.style.transform = `translate3d(${(-scrollPos).toFixed(2)}px, 0, 0)`;
-            renderedTrackPos = scrollPos;
             syncMountedWindow(false, false);
+            track.style.transform = `translate3d(${(trackOriginX - scrollPos).toFixed(2)}px, 0, 0)`;
+            renderedTrackPos = scrollPos;
         };
 
         const getInitialScrollPos = () => {
@@ -1676,7 +1712,7 @@
             return didChangeDesktop;
         };
 
-        const MAX_CONCURRENT_PRELOADS = 4;
+        const MAX_CONCURRENT_PRELOADS = 2;
         const scheduleLookaheadPreload = (delayMs = 60) => {
             if (projectsPreloadTimer) return;
             projectsPreloadTimer = setTimeout(() => {
@@ -1688,6 +1724,10 @@
         const pumpLookaheadPreload = () => {
             if (isMobileLayout() || !isGalleryRevealed) return;
             if (window.__mgIsTransitioning || window.__mgEnteringFromHome) return;
+            if (isWheelActive || isDragging) {
+                scheduleLookaheadPreload(140);
+                return;
+            }
             if (!trackCards.length || activeFilteredCount === 0) return;
 
             const activeSetOffset = isDesktopInfinite && trackCards.length > activeFilteredCount ? activeFilteredCount : 0;
@@ -1970,6 +2010,7 @@
             mountedEnd = -1;
             mountedMinLeft = 0;
             mountedMaxRight = 0;
+            trackOriginX = 0;
             hoveredCardIndex = -1;
             lastVideoSyncScrollPos = -999999;
             inFlightPreloadKeys.clear();
@@ -3827,6 +3868,10 @@
         if (projectsPreloadTimer) {
             clearTimeout(projectsPreloadTimer);
             projectsPreloadTimer = null;
+        }
+        if (projectsOverflowTimer) {
+            clearTimeout(projectsOverflowTimer);
+            projectsOverflowTimer = null;
         }
         if (aspectPersistTimer) {
             clearTimeout(aspectPersistTimer);
