@@ -452,13 +452,14 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     height: calc(var(--card-height, 50vh) + 38px);
     padding-top: 38px;
     will-change: transform;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
     -webkit-transform: translate3d(0, 0, 0);
     transform: translate3d(0, 0, 0);
 }
 
 .project-card {
     flex-shrink: 0;
-    contain: layout style;
 }
 
 .projects-track > .project-card {

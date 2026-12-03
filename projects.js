@@ -791,6 +791,7 @@
         let isTrackHovered = false;
         let isDragging = false;
         let isWheelActive = false;
+        let isWheelCoasting = false;
         let wheelIdleTimer = null;
         let dragMovedDist = 0;
         let startPointerX = 0;
@@ -852,11 +853,10 @@
         const isTrackCoastingOrMoving = () => {
             return Boolean(
                 isWheelActive ||
+                isWheelCoasting ||
                 isDragging ||
                 isZoomAnimating ||
-                isHolding ||
-                Math.abs(targetPos - scrollPos) > 8 ||
-                Math.abs(rawTargetPos - targetPos) > 5
+                isHolding
             );
         };
 
@@ -944,7 +944,7 @@
         const syncMountedWindow = (force = false, skipOverflowCheck = false) => {
             if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
             const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
-            const hyst = 220;
+            const hyst = Math.max(400, viewportW * 0.55);
 
             if (
                 !force &&
@@ -955,9 +955,109 @@
                 return;
             }
 
+            // Avoid mutating DOM during the final deceleration tail when viewport already has generous coverage
+            if (
+                !force &&
+                isWheelCoasting &&
+                mountedStart !== -1 &&
+                Math.abs(targetPos - scrollPos) < 220 &&
+                (mountedStart === 0 || scrollPos - mountedMinLeft >= 320) &&
+                (mountedEnd === trackCards.length - 1 || mountedMaxRight - (scrollPos + viewportW) >= 320)
+            ) {
+                return;
+            }
+
             const buffer = Math.max(1200, viewportW * 1.75);
             const [winStart, winEnd] = findMetricRange(scrollPos - buffer, scrollPos + viewportW + buffer);
             if (winStart === -1) return;
+
+            const desiredOrigin = Math.floor(cachedCardMetrics[winStart].left / 16384) * 16384;
+            const originChanged = desiredOrigin !== trackOriginX;
+            trackOriginX = desiredOrigin;
+
+            const canStepIncrementally =
+                !force &&
+                !originChanged &&
+                mountedStart !== -1 &&
+                winStart <= mountedEnd &&
+                winEnd >= mountedStart;
+
+            if (canStepIncrementally) {
+                for (let i = mountedStart; i < winStart; i++) {
+                    const card = trackCards[i];
+                    if (card && mountedCardsSet.has(card)) {
+                        mountedCardsSet.delete(card);
+                        if (card._previewVideo) {
+                            const poolIdx = desktopVideoPool.findIndex((p) => p && p.video === card._previewVideo);
+                            if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
+                            reclaimVideoElement(card._previewVideo, card);
+                        }
+                        if (card.classList.contains("is-hovered")) {
+                            card.classList.remove("is-hovered");
+                            stopHeaderMarquee(card);
+                        }
+                        if (card.parentNode === track) card.remove();
+                    }
+                }
+                for (let i = mountedEnd; i > winEnd; i--) {
+                    const card = trackCards[i];
+                    if (card && mountedCardsSet.has(card)) {
+                        mountedCardsSet.delete(card);
+                        if (card._previewVideo) {
+                            const poolIdx = desktopVideoPool.findIndex((p) => p && p.video === card._previewVideo);
+                            if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
+                            reclaimVideoElement(card._previewVideo, card);
+                        }
+                        if (card.classList.contains("is-hovered")) {
+                            card.classList.remove("is-hovered");
+                            stopHeaderMarquee(card);
+                        }
+                        if (card.parentNode === track) card.remove();
+                    }
+                }
+
+                const frag = document.createDocumentFragment();
+                let hasNewNodes = false;
+                const mountIdx = (i) => {
+                    const card = trackCards[i];
+                    const m = cachedCardMetrics[i];
+                    if (!card || !m) return;
+                    const leftStr = `${(m.left - trackOriginX).toFixed(2)}px`;
+                    const widthStr = `${m.width.toFixed(2)}px`;
+                    if (card._appliedLeft !== leftStr) {
+                        card._appliedLeft = leftStr;
+                        card.style.left = leftStr;
+                    }
+                    if (card._appliedWidth !== widthStr) {
+                        card._appliedWidth = widthStr;
+                        card.style.width = widthStr;
+                    }
+                    if (!mountedCardsSet.has(card)) {
+                        mountedCardsSet.add(card);
+                        const img = card._cachedImg || card.querySelector(".project-img") || card.querySelector("img");
+                        if (img) {
+                            card._cachedImg = img;
+                            if (img.getAttribute("loading") !== "eager") {
+                                img.setAttribute("loading", "eager");
+                            }
+                        }
+                        frag.appendChild(card);
+                        hasNewNodes = true;
+                    }
+                };
+                for (let i = winStart; i < mountedStart; i++) mountIdx(i);
+                for (let i = mountedEnd + 1; i <= winEnd; i++) mountIdx(i);
+                if (hasNewNodes) {
+                    track.appendChild(frag);
+                    if (!skipOverflowCheck) scheduleOverflowCheck();
+                }
+
+                mountedStart = winStart;
+                mountedEnd = winEnd;
+                mountedMinLeft = cachedCardMetrics[winStart].left;
+                mountedMaxRight = cachedCardMetrics[winEnd].left + cachedCardMetrics[winEnd].width;
+                return;
+            }
 
             const desired = new Set();
             for (let i = winStart; i <= winEnd; i++) {
@@ -982,9 +1082,6 @@
                     }
                 }
             });
-
-            // Keep track local coordinates compact near 0..~5000px for Safari's layer tree
-            trackOriginX = cachedCardMetrics[winStart].left;
 
             // 2. Mount / update positions for cards inside window
             const frag = document.createDocumentFragment();
@@ -1011,21 +1108,6 @@
                         card._cachedImg = img;
                         if (img.getAttribute("loading") !== "eager") {
                             img.setAttribute("loading", "eager");
-                        }
-                        if (!img._mgDecoded && typeof img.decode === "function") {
-                            const markDecoded = () => {
-                                img._mgDecoded = true;
-                            };
-                            if (img.complete && img.naturalWidth > 0) {
-                                img.decode().then(markDecoded).catch(() => { });
-                            } else if (!img._hasDecodeBind) {
-                                img._hasDecodeBind = true;
-                                img.addEventListener("load", () => {
-                                    if (!img._mgDecoded && typeof img.decode === "function") {
-                                        img.decode().then(markDecoded).catch(() => { });
-                                    }
-                                }, { once: true, signal });
-                            }
                         }
                     }
                     frag.appendChild(card);
@@ -1363,7 +1445,6 @@
         };
 
         const isDesktopVideoSyncBlocked = () => {
-            const isCoastingFast = Math.abs(targetPos - scrollPos) > 12 || Math.abs(rawTargetPos - targetPos) > 8;
             return Boolean(
                 isMobileLayout() ||
                 !isGalleryRevealed ||
@@ -1374,7 +1455,7 @@
                 isHolding ||
                 isDragging ||
                 isWheelActive ||
-                isCoastingFast
+                isWheelCoasting
             );
         };
 
@@ -1402,11 +1483,11 @@
             const screenRightBound = viewportW + DESKTOP_VIDEO_BUFFER_PX;
 
             const candidates = [];
-            const limit = Math.min(trackCards.length, cachedCardMetrics.length);
-            for (let i = 0; i < limit; i++) {
-                const card = trackCards[i];
-                const m = cachedCardMetrics[i];
-                if (!card || !m || !card._previewVideo || !card._previewSrc) continue;
+            mountedCardsSet.forEach((card) => {
+                if (!card || !card._previewVideo || !card._previewSrc) return;
+                const i = Number(card.dataset.trackIdx);
+                const m = !isNaN(i) ? cachedCardMetrics[i] : null;
+                if (!m) return;
 
                 const screenLeft = m.left - scrollPos;
                 const screenRight = screenLeft + m.width;
@@ -1423,7 +1504,7 @@
                         distFromCenter
                     });
                 }
-            }
+            });
 
             if (candidates.length > 1) {
                 candidates.sort((a, b) => a.distFromCenter - b.distFromCenter);
@@ -1445,43 +1526,57 @@
                 }
             }
 
-            // 2. Evict furthest non-desired videos before mounting new ones so active decoders stay <= MAX_ACTIVE_DECODERS
-            const newToMountCount = selected.reduce((cnt, item) => {
-                const alreadyInPool = desktopVideoPool.some((p) => p && p.video === item.video);
-                return cnt + (alreadyInPool ? 0 : 1);
-            }, 0);
-
-            const targetPoolLimit = Math.max(0, MAX_ACTIVE_DECODERS - newToMountCount);
-            while (desktopVideoPool.length > targetPoolLimit) {
-                let evictIdx = -1;
-                let maxDist = -1;
-                for (let i = 0; i < desktopVideoPool.length; i++) {
-                    const entry = desktopVideoPool[i];
-                    if (!entry || desiredVideos.has(entry.video)) continue;
-                    const liveIdx = trackCards.indexOf(entry.card);
-                    const m = liveIdx !== -1 ? cachedCardMetrics[liveIdx] : null;
-                    const dist = m
-                        ? Math.abs((m.left - scrollPos + m.width * 0.5) - viewportCenter)
-                        : Infinity;
-                    if (dist >= maxDist) {
-                        maxDist = dist;
-                        evictIdx = i;
+            // 2. Stagger mounting: mount at most 1 new unmounted video per tick so Safari never chokes on 4 simultaneous video.load() calls
+            let unmountedToMount = null;
+            let remainingUnmounted = 0;
+            for (let i = 0; i < selected.length; i++) {
+                const item = selected[i];
+                const isMounted = desktopVideoPool.some((p) => p && p.video === item.video);
+                const needsLoad = !isMounted || item.video.getAttribute("src") !== item.videoSrc;
+                if (needsLoad) {
+                    if (!unmountedToMount) {
+                        unmountedToMount = item;
+                    } else {
+                        remainingUnmounted += 1;
                     }
-                }
-                if (evictIdx === -1) break;
-                const evicted = desktopVideoPool.splice(evictIdx, 1)[0];
-                if (evicted) {
-                    reclaimVideoElement(evicted.video, evicted.card);
                 }
             }
 
-            // 3. Mount and resume selected visible videos from where they left off
+            // Evict at most what is needed for the 1 newly mounted video
+            if (unmountedToMount && !desktopVideoPool.some((p) => p && p.video === unmountedToMount.video)) {
+                while (desktopVideoPool.length >= MAX_ACTIVE_DECODERS) {
+                    let evictIdx = -1;
+                    let maxDist = -1;
+                    for (let i = 0; i < desktopVideoPool.length; i++) {
+                        const entry = desktopVideoPool[i];
+                        if (!entry || desiredVideos.has(entry.video)) continue;
+                        const liveIdx = Number(entry.card?.dataset?.trackIdx);
+                        const m = !isNaN(liveIdx) ? cachedCardMetrics[liveIdx] : null;
+                        const dist = m
+                            ? Math.abs((m.left - scrollPos + m.width * 0.5) - viewportCenter)
+                            : Infinity;
+                        if (dist >= maxDist) {
+                            maxDist = dist;
+                            evictIdx = i;
+                        }
+                    }
+                    if (evictIdx === -1) break;
+                    const evicted = desktopVideoPool.splice(evictIdx, 1)[0];
+                    if (evicted) {
+                        reclaimVideoElement(evicted.video, evicted.card);
+                    }
+                }
+            }
+
+            // 3. Resume already-mounted desired videos, and mount at most 1 new video this tick
             for (let i = 0; i < selected.length; i++) {
                 const item = selected[i];
                 const { card, video, videoSrc } = item;
-                configurePreviewVideo(video);
-
                 const isMounted = desktopVideoPool.some((p) => p && p.video === video);
+                const needsLoad = !isMounted || video.getAttribute("src") !== videoSrc;
+                if (needsLoad && item !== unmountedToMount) continue;
+
+                configurePreviewVideo(video);
                 if (!isMounted) {
                     desktopVideoPool.push({ card, video, videoSrc });
                 }
@@ -1503,6 +1598,10 @@
                     const playPromise = video.play();
                     if (playPromise !== undefined) playPromise.catch(() => { });
                 }
+            }
+
+            if (remainingUnmounted > 0) {
+                scheduleDesktopVideoSync(110);
             }
         };
 
@@ -1724,8 +1823,8 @@
         const pumpLookaheadPreload = () => {
             if (isMobileLayout() || !isGalleryRevealed) return;
             if (window.__mgIsTransitioning || window.__mgEnteringFromHome) return;
-            if (isWheelActive || isDragging) {
-                scheduleLookaheadPreload(140);
+            if (isWheelActive || isWheelCoasting || isDragging) {
+                scheduleLookaheadPreload(160);
                 return;
             }
             if (!trackCards.length || activeFilteredCount === 0) return;
@@ -2012,6 +2111,8 @@
             mountedMaxRight = 0;
             trackOriginX = 0;
             hoveredCardIndex = -1;
+            isWheelCoasting = false;
+            track.classList.remove("is-wheel-scrolling");
             lastVideoSyncScrollPos = -999999;
             inFlightPreloadKeys.clear();
             singleSetWidth = 0;
@@ -2175,14 +2276,11 @@
                         checkHeaderCollisions();
                     }
                 }
+                isWheelCoasting = true;
 
                 clearTimeout(wheelIdleTimer);
                 wheelIdleTimer = setTimeout(() => {
                     isWheelActive = false;
-                    if (!isTrackCoastingOrMoving()) {
-                        track.classList.remove("is-wheel-scrolling");
-                    }
-                    scheduleDesktopVideoSync(40);
                 }, 140);
 
                 rawTargetPos += clampedDelta * 0.95;
@@ -2221,6 +2319,7 @@
             }
             isDragging = true;
             isWheelActive = false;
+            isWheelCoasting = false;
             track.classList.remove("is-wheel-scrolling");
             if (projectsDesktopHoverTimer) {
                 clearTimeout(projectsDesktopHoverTimer);
@@ -2265,7 +2364,12 @@
             if (!isDragging) return;
             isDragging = false;
             trackWrapper.classList.remove("is-dragging");
-            scheduleDesktopVideoSync(40);
+            if (Math.abs(targetPos - scrollPos) > 1) {
+                isWheelCoasting = true;
+                track.classList.add("is-wheel-scrolling");
+            } else {
+                scheduleDesktopVideoSync(40);
+            }
         };
 
         window.addEventListener("pointerup", stopDragging, { signal });
@@ -2327,9 +2431,10 @@
                 }
 
                 if (isDesktopInfinite) {
-                    const isPaused = !isGalleryRevealed || isMarqueeDelayed || isTrackHovered || isDragging || isWheelActive || section.classList.contains("is-marquee-paused");
+                    const isPaused = !isGalleryRevealed || isMarqueeDelayed || isTrackHovered || isDragging || isWheelActive || isWheelCoasting || section.classList.contains("is-marquee-paused");
                     if (section.classList.contains("is-marquee-paused")) {
                         currentMarqueeSpeed = 0;
+                        isWheelCoasting = false;
                         rawTargetPos = scrollPos;
                         targetPos = scrollPos;
                     } else if (isMarqueeDelayed) {
@@ -2405,7 +2510,23 @@
                     scrollPos += (targetPos - scrollPos) * stage2Alpha;
                 }
 
-                if (track.classList.contains("is-wheel-scrolling") && !isTrackCoastingOrMoving()) {
+                if (
+                    isWheelCoasting &&
+                    !isWheelActive &&
+                    Math.abs(targetPos - scrollPos) <= 0.6 &&
+                    Math.abs(rawTargetPos - targetPos) <= 0.6
+                ) {
+                    isWheelCoasting = false;
+                    if (track.classList.contains("is-wheel-scrolling") && !isTrackCoastingOrMoving()) {
+                        track.classList.remove("is-wheel-scrolling");
+                    }
+                    syncMountedWindow(false, false);
+                    scheduleOverflowCheck();
+                    if (shouldAutoplayGalleryVideos && isGalleryRevealed) {
+                        lastVideoSyncScrollPos = scrollPos;
+                        scheduleDesktopVideoSync(60);
+                    }
+                } else if (track.classList.contains("is-wheel-scrolling") && !isTrackCoastingOrMoving()) {
                     track.classList.remove("is-wheel-scrolling");
                 }
 
