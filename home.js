@@ -165,9 +165,17 @@
       });
     }
 
-    if (curtain && !curtainRevealed) {
+    if (curtain && !curtainRevealed && !window.__mgHomeEntranceActive) {
       curtainSafetyTimer = setTimeout(revealCurtain, MAX_SAFETY_TIME);
     }
+
+    window.addEventListener(
+      "mg-home-entrance-revealed",
+      () => {
+        revealCurtain();
+      },
+      { signal }
+    );
 
     rawSlides.forEach((slide, idx) => {
       slide.classList.add("home-slide");
@@ -585,17 +593,23 @@
       return Promise.resolve();
     });
 
-    curtainSafetyTimer = setTimeout(revealCurtain, MAX_SAFETY_TIME);
-    Promise.allSettled(decodePromises).then(() => {
-      clearTimeout(curtainSafetyTimer);
-      measureGeometry();
-      const elapsed = performance.now() - startTime;
-      const remainingHold = Math.max(0, MINIMUM_LOADER_TIME - elapsed);
-      setTimeout(() => {
+    if (!window.__mgHomeEntranceActive) {
+      curtainSafetyTimer = setTimeout(revealCurtain, MAX_SAFETY_TIME);
+      Promise.allSettled(decodePromises).then(() => {
+        clearTimeout(curtainSafetyTimer);
         measureGeometry();
-        revealCurtain();
-      }, remainingHold);
-    });
+        const elapsed = performance.now() - startTime;
+        const remainingHold = Math.max(0, MINIMUM_LOADER_TIME - elapsed);
+        setTimeout(() => {
+          measureGeometry();
+          revealCurtain();
+        }, remainingHold);
+      });
+    } else {
+      Promise.allSettled(decodePromises).then(() => {
+        measureGeometry();
+      });
+    }
 
     function syncClonesOnWrap(direction) {
       const fromSet = direction > 0 ? 2 : 0;

@@ -323,6 +323,10 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     pointer-events: none !important;
 }
 
+.home-section.home-entrance-active .navbar-home {
+    z-index: 10000 !important;
+}
+
 /* Homepage: Mobile & Tablet Portrait (<= 1024px) */
 @media (max-width: 767px),
 (max-width: 1024px) and (orientation: portrait) {

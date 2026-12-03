@@ -318,7 +318,61 @@ function initOsmoBoilerplate() {
     function runPageOnceAnimation(next) {
         return new Promise((resolve) => {
             resetPage(next);
-            resolve();
+
+            const ns = next?.getAttribute("data-barba-namespace") || "";
+            if (ns !== "home" || !window.__mgHomeEntranceActive) {
+                resolve();
+                return;
+            }
+
+            const section = next.classList?.contains("home-section")
+                ? next
+                : next.querySelector(".home-section");
+            const curtain = next.querySelector(".home-curtain");
+            const homeLogo = next.querySelector(".home-logo");
+            const homeNavLinks = next.querySelector(".home-nav-links");
+
+            if (!curtain || !homeLogo) {
+                window.__mgHomeEntranceActive = false;
+                if (curtain) {
+                    curtain.classList.add("is-revealed");
+                    curtain.style.display = "none";
+                }
+                window.dispatchEvent(new CustomEvent("mg-home-entrance-revealed"));
+                resolve();
+                return;
+            }
+
+            curtain.style.transition = "none";
+            gsap.set([homeLogo, homeNavLinks].filter(Boolean), { opacity: 0 });
+            if (section) section.classList.add("home-entrance-active");
+            gsap.set(curtain, { opacity: 1, visibility: "visible", display: "block" });
+
+            let completed = false;
+            const finishEntrance = () => {
+                if (completed) return;
+                completed = true;
+                curtain.classList.add("is-revealed");
+                curtain.style.display = "none";
+                curtain.style.removeProperty("transition");
+                gsap.set([homeLogo, homeNavLinks, curtain].filter(Boolean), {
+                    clearProps: "opacity,visibility",
+                });
+                if (section) section.classList.remove("home-entrance-active");
+                window.__mgHomeEntranceActive = false;
+                window.dispatchEvent(new CustomEvent("mg-home-entrance-revealed"));
+                resolve();
+            };
+
+            const tl = gsap.timeline({ onComplete: finishEntrance });
+            // 0.0s -> 0.6s: "Milena Gorum" fades in (0.6s, ease-in)
+            tl.to(homeLogo, { opacity: 1, duration: 0.6, ease: "power1.in" }, 0);
+            // 0.6s -> 2.0s: hold on black with "Milena Gorum" visible
+            // 2.0s -> 2.8s: black curtain fades out (ease-out) and nav links fade in
+            tl.to(curtain, { opacity: 0, duration: 0.8, ease: "power1.out" }, 2.0);
+            if (homeNavLinks) {
+                tl.to(homeNavLinks, { opacity: 1, duration: 0.8, ease: "power1.out" }, 2.0);
+            }
         });
     }
 
@@ -1418,6 +1472,10 @@ function initOsmoBoilerplate() {
                 sync: true,
                 async once(data) {
                     initOnceFunctions();
+                    const ns = data.next?.container?.getAttribute("data-barba-namespace") || "";
+                    if (ns === "home" && !reducedMotion) {
+                        window.__mgHomeEntranceActive = true;
+                    }
                     mountPage(data.next.container);
                     return runPageOnceAnimation(data.next.container);
                 },
@@ -1532,10 +1590,12 @@ function initOsmoBoilerplate() {
                 window.dispatchEvent(new Event("resize"));
             }
         } else if (ns === "home") {
-            const curtain = container?.querySelector(".home-curtain");
-            if (curtain) {
-                curtain.classList.add("is-revealed");
-                curtain.style.display = "none";
+            if (!window.__mgHomeEntranceActive) {
+                const curtain = container?.querySelector(".home-curtain");
+                if (curtain) {
+                    curtain.classList.add("is-revealed");
+                    curtain.style.display = "none";
+                }
             }
         }
     }
