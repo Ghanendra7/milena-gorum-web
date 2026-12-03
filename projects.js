@@ -21,7 +21,10 @@
     let activeMobileVideoPool = [];
 
     function reclaimVideoElement(video, ownerEl) {
-        if (ownerEl) ownerEl.classList.remove("is-video-playing");
+        if (ownerEl) {
+            ownerEl.classList.remove("is-video-playing");
+            ownerEl.classList.remove("is-video-active");
+        }
         if (!video) return;
         try {
             if (!video.paused) video.pause();
@@ -167,7 +170,16 @@
         "6b08df10a7af5f0e8fd1f71b_6b08dedfbd6fc488fa616c8f_image-1795743308-1.jpeg": "1080 / 786",
         "6b08e134a7af5f0e8fd20bcb_6b08e0b89a7c646175da4732_MetroPost_01_31_08_14.jpeg": "2400 / 1599",
         "6b09ae216491c819edc4b8a5_6b09ae20f5661195f5c29a4e_bunny-a84a9ccc.jpeg": "3840 / 2160",
-        "6b09c396a7091b126d822c1a_6b09c272194c52acdace8311_0bellan_0bellan-R3-E046_v4.jpeg": "2400 / 1809"
+        "6b09c396a7091b126d822c1a_6b09c272194c52acdace8311_0bellan_0bellan-R3-E046_v4.jpeg": "2400 / 1809",
+        "6afa76bf984c942843f4c683_6afa72e275aadfa8891df3c8_1284-Davidor-LArc-de-Davidor-ceramic-and-diamond-bangle-JPG.jpeg": "1284 / 1600",
+        "6b0ee09f8e5ef66ae1bd5201_6b0ee09df0eb520b1560623f_vanityfair_olivia-munn-beyond-the-scenes.jpeg": "1920 / 1080",
+        "6b0e169028fe60470f1998ed_6b0e161356485690c4870e97_63348_BCE_008_05-copy.jpeg": "2048 / 1358",
+        "6afba07478db6d7965fad65d_6afba034724edb4e71f689b4_Screen-Shot-2022-02-07-at-2-45-52-PM.jpeg": "997 / 1000",
+        "6afb9f80ed5805a9c105c33c_6afb9f428269bb9096160ee9_image-1767372351-4.jpeg": "1080 / 1440",
+        "6b0f0946d3a81cf7df01276f_6b0f094691933d640bfe849c_bunny-8e0fb6b3.jpeg": "1920 / 1080",
+        "6b0f11eb22d98bc1a26342ec_6b0f11e844df8c1d11dc2b63_bunny-d0241189.jpeg": "1920 / 1080",
+        "6b0e904743262f33fd1c2202_6b0e8fccb07aab7250ff46fe_1.webp": "1500 / 2210",
+        "6b0e11ad996ee38b0d17a135_6b0e1132b001740f546b2782_image-1741215483-1-jpg.jpeg": "1079 / 1350"
     };
 
     const assetAspectCache = new Map(Object.entries(KNOWN_ASSET_ASPECTS));
@@ -798,43 +810,214 @@
         let renderedTrackPos = null;
         let lastPreloadScrollPos = -999999;
         let lastVideoSyncScrollPos = -999999;
-        let lastCullScrollPos = -999999;
         let needsPostCoastVideoSync = false;
         let isCoveringRebuildScheduled = false;
+        let cachedTrackGap = null;
+        let mountedStart = -1;
+        let mountedEnd = -1;
+        let mountedMinLeft = 0;
+        let mountedMaxRight = 0;
+        const mountedCardsSet = new Set();
 
         const preloadedUniqueKeys = new Set();
         const inFlightPreloadKeys = new Set();
+
+        const parseAspectRatioNum = (aspectStr) => {
+            if (!aspectStr) return 16 / 9;
+            const parts = String(aspectStr).split("/");
+            if (parts.length !== 2) return 16 / 9;
+            const w = parseFloat(parts[0]);
+            const h = parseFloat(parts[1]);
+            return w > 0 && h > 0 ? (w / h) : (16 / 9);
+        };
+
+        const getTrackGap = () => {
+            if (cachedTrackGap !== null) return cachedTrackGap;
+            try {
+                const cs = window.getComputedStyle(track);
+                const parsed = parseFloat(cs.columnGap || cs.gap);
+                cachedTrackGap = Number.isFinite(parsed) && parsed >= 0 ? parsed : 4;
+            } catch (_) {
+                cachedTrackGap = 4;
+            }
+            return cachedTrackGap;
+        };
 
         const isInitialScrollLocked = () => {
             return !userHasInteractedDesktop && !hasMarqueeMoved && !isRestoreFromDetail;
         };
 
-        const syncOffscreenCardVisibility = (force = false) => {
-            if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
-            if (!force && Math.abs(scrollPos - lastCullScrollPos) < 120) return;
-            lastCullScrollPos = scrollPos;
+        const isTrackCoastingOrMoving = () => {
+            return Boolean(
+                isWheelActive ||
+                isDragging ||
+                isZoomAnimating ||
+                isHolding ||
+                Math.abs(targetPos - scrollPos) > 8 ||
+                Math.abs(rawTargetPos - targetPos) > 5
+            );
+        };
 
-            const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
-            const buffer = Math.max(800, viewportW * 1.25);
-            const minX = scrollPos - buffer;
-            const maxX = scrollPos + viewportW + buffer;
-
-            for (let i = 0; i < trackCards.length; i++) {
-                const m = cachedCardMetrics[i];
-                const card = trackCards[i];
-                if (!m || !card) continue;
-                const shouldCull = (m.left + m.width < minX) || (m.left > maxX);
-                if (card._isOffscreenCulled !== shouldCull) {
-                    card._isOffscreenCulled = shouldCull;
-                    card.classList.toggle("is-offscreen-culled", shouldCull);
+        const findMetricRange = (minX, maxX) => {
+            const len = cachedCardMetrics.length;
+            if (!len) return [-1, -1];
+            let lo = 0;
+            let hi = len - 1;
+            let startIdx = len - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const m = cachedCardMetrics[mid];
+                if (m.left + m.width >= minX) {
+                    startIdx = mid;
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
                 }
+            }
+            lo = startIdx;
+            hi = len - 1;
+            let endIdx = startIdx;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const m = cachedCardMetrics[mid];
+                if (m.left <= maxX) {
+                    endIdx = mid;
+                    lo = mid + 1;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            return [startIdx, Math.max(startIdx, endIdx)];
+        };
+
+        const checkMountedCardOverflow = (cards) => {
+            const reads = [];
+            for (let i = 0; i < cards.length; i++) {
+                const card = cards[i];
+                if (!card || !card.isConnected || card._overflowCheckedVh === currentVh) continue;
+                let refs = card._cachedRefs;
+                if (!refs) {
+                    const textsWrap = card.querySelector(".project-texts-wrap");
+                    refs = {
+                        textsWrap,
+                        client: textsWrap ? textsWrap.querySelector(".project-client") : null
+                    };
+                    card._cachedRefs = refs;
+                }
+                if (!refs.textsWrap || !refs.client) continue;
+                reads.push({ card, textsWrap: refs.textsWrap, client: refs.client });
+            }
+            if (!reads.length) return;
+            const updates = [];
+            for (let i = 0; i < reads.length; i++) {
+                const r = reads[i];
+                const clientWidth = Math.ceil(r.client.scrollWidth || r.client.getBoundingClientRect().width);
+                const containerWidth = r.textsWrap.clientWidth;
+                const shouldOverflow = clientWidth >= containerWidth - 6;
+                r.card._overflowCheckedVh = currentVh;
+                if (r.card._isOverflowing !== shouldOverflow) {
+                    r.card._isOverflowing = shouldOverflow;
+                    updates.push({ textsWrap: r.textsWrap, shouldOverflow });
+                }
+            }
+            for (let i = 0; i < updates.length; i++) {
+                const u = updates[i];
+                u.textsWrap.classList.toggle("is-overflowing", u.shouldOverflow);
+            }
+        };
+
+        const syncMountedWindow = (force = false, skipOverflowCheck = false) => {
+            if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
+            const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
+            const hyst = Math.max(400, viewportW * 0.55);
+
+            if (
+                !force &&
+                mountedStart !== -1 &&
+                (mountedStart === 0 || scrollPos - mountedMinLeft >= hyst) &&
+                (mountedEnd === trackCards.length - 1 || mountedMaxRight - (scrollPos + viewportW) >= hyst)
+            ) {
+                return;
+            }
+
+            const buffer = Math.max(900, viewportW * 1.4);
+            const [winStart, winEnd] = findMetricRange(scrollPos - buffer, scrollPos + viewportW + buffer);
+            if (winStart === -1) return;
+
+            const desired = new Set();
+            for (let i = winStart; i <= winEnd; i++) {
+                desired.add(trackCards[i]);
+            }
+
+            // 1. Detach cards outside window
+            mountedCardsSet.forEach((card) => {
+                if (!desired.has(card)) {
+                    mountedCardsSet.delete(card);
+                    if (card._previewVideo) {
+                        const poolIdx = desktopVideoPool.findIndex((p) => p && p.video === card._previewVideo);
+                        if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
+                        reclaimVideoElement(card._previewVideo, card);
+                    }
+                    if (card.classList.contains("is-hovered")) {
+                        card.classList.remove("is-hovered");
+                        stopHeaderMarquee(card);
+                    }
+                    if (card.parentNode === track) {
+                        card.remove();
+                    }
+                }
+            });
+
+            // 2. Mount / update positions for cards inside window
+            const frag = document.createDocumentFragment();
+            let hasNewNodes = false;
+            const newlyMounted = [];
+            for (let i = winStart; i <= winEnd; i++) {
+                const card = trackCards[i];
+                const m = cachedCardMetrics[i];
+                if (!card || !m) continue;
+                const leftStr = `${m.left.toFixed(2)}px`;
+                const widthStr = `${m.width.toFixed(2)}px`;
+                if (card._appliedLeft !== leftStr) {
+                    card._appliedLeft = leftStr;
+                    card.style.left = leftStr;
+                }
+                if (card._appliedWidth !== widthStr) {
+                    card._appliedWidth = widthStr;
+                    card.style.width = widthStr;
+                }
+                if (!mountedCardsSet.has(card)) {
+                    mountedCardsSet.add(card);
+                    const img = card._cachedImg || card.querySelector(".project-img") || card.querySelector("img");
+                    if (img) {
+                        card._cachedImg = img;
+                        if (img.getAttribute("loading") !== "eager") {
+                            img.setAttribute("loading", "eager");
+                        }
+                    }
+                    frag.appendChild(card);
+                    hasNewNodes = true;
+                    newlyMounted.push(card);
+                }
+            }
+            if (hasNewNodes) {
+                track.appendChild(frag);
+            }
+
+            mountedStart = winStart;
+            mountedEnd = winEnd;
+            mountedMinLeft = cachedCardMetrics[winStart].left;
+            mountedMaxRight = cachedCardMetrics[winEnd].left + cachedCardMetrics[winEnd].width;
+
+            if (!skipOverflowCheck) {
+                checkMountedCardOverflow(force ? Array.from(mountedCardsSet) : newlyMounted);
             }
         };
 
         const syncTrackTransform = () => {
             track.style.transform = `translate3d(${(-scrollPos).toFixed(2)}px, 0, 0)`;
             renderedTrackPos = scrollPos;
-            syncOffscreenCardVisibility(false);
+            syncMountedWindow(false, false);
         };
 
         const getInitialScrollPos = () => {
@@ -927,7 +1110,7 @@
 
         const resolveAnchorIndex = (anchor) => {
             if (!anchor) return -1;
-            if (anchor.card && anchor.card.isConnected) {
+            if (anchor.card) {
                 const trackedIdx = Number(anchor.card.dataset.trackIdx);
                 if (!isNaN(trackedIdx) && trackCards[trackedIdx] === anchor.card) {
                     return trackedIdx;
@@ -976,92 +1159,27 @@
 
             const prevSetWidth = singleSetWidth;
             cachedCardMetrics = new Array(total);
-            const overflowUpdates = [];
-            const canReuseSet0 = isDesktopInfinite && total > activeFilteredCount && activeFilteredCount > 0;
-            const measureLimit = canReuseSet0 ? activeFilteredCount : total;
+            const cardH = Math.max(40, (window.innerHeight || document.documentElement.clientHeight || 900) * (currentVh / 100));
+            const minCardW = cardH * (9 / 16);
+            const gap = getTrackGap();
+            let runningLeft = 0;
 
-            // Pass 1: Read-only layout measurements (only Set 0 when infinite loop, avoids 100+ cloned reads)
-            for (let i = 0; i < measureLimit; i++) {
-                const card = trackCards[i];
-                let refs = card._cachedRefs;
-                if (!refs) {
-                    const textsWrap = card.querySelector(".project-texts-wrap");
-                    refs = {
-                        header: card.querySelector(".project-header"),
-                        clientEl: card.querySelector(".project-client") || card.querySelector(".project-number-text, .project-num, .project-number"),
-                        textsWrap,
-                        client: textsWrap ? textsWrap.querySelector(".project-client") : null
-                    };
-                    card._cachedRefs = refs;
-                }
-
-                const left = card.offsetLeft;
-                const width = card.offsetWidth;
-                const { header, clientEl, textsWrap, client } = refs;
-
-                const fullHeaderWidth = header ? Math.min(header.offsetWidth, width) : 0;
-                const baseHeaderWidth = clientEl ? Math.min(clientEl.offsetLeft + clientEl.offsetWidth, width) : fullHeaderWidth;
-
-                cachedCardMetrics[i] = {
-                    left,
-                    width,
-                    baseHeaderWidth,
-                    fullHeaderWidth
-                };
-
-                if (!skipOverflowCheck && textsWrap && client) {
-                    const clientWidth = Math.ceil(client.scrollWidth || client.getBoundingClientRect().width);
-                    const containerWidth = textsWrap.clientWidth;
-                    const shouldOverflow = clientWidth >= containerWidth - 6;
-                    if (card._isOverflowing !== shouldOverflow) {
-                        card._isOverflowing = shouldOverflow;
-                        overflowUpdates.push({ textsWrap, shouldOverflow });
-                    }
-                }
-            }
-
-            if (canReuseSet0) {
-                const setStride = trackCards[activeFilteredCount].offsetLeft - cachedCardMetrics[0].left;
-                for (let i = activeFilteredCount; i < total; i++) {
-                    const setIdx = Math.floor(i / activeFilteredCount);
-                    const baseIdx = i % activeFilteredCount;
-                    const base = cachedCardMetrics[baseIdx];
-                    cachedCardMetrics[i] = {
-                        left: base.left + setIdx * setStride,
-                        width: base.width,
-                        baseHeaderWidth: base.baseHeaderWidth,
-                        fullHeaderWidth: base.fullHeaderWidth
-                    };
-                    if (!skipOverflowCheck) {
-                        const card = trackCards[i];
-                        const baseCard = trackCards[baseIdx];
-                        if (baseCard && card._isOverflowing !== baseCard._isOverflowing) {
-                            let refs = card._cachedRefs;
-                            if (!refs) {
-                                const textsWrap = card.querySelector(".project-texts-wrap");
-                                refs = { textsWrap };
-                                card._cachedRefs = refs;
-                            }
-                            if (refs.textsWrap) {
-                                card._isOverflowing = Boolean(baseCard._isOverflowing);
-                                overflowUpdates.push({ textsWrap: refs.textsWrap, shouldOverflow: card._isOverflowing });
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Pass 2: Batched DOM writes
             for (let i = 0; i < total; i++) {
                 const card = trackCards[i];
+                const ratio = card._aspectRatioNum || (16 / 9);
+                const width = Math.max(minCardW, cardH * ratio);
+                cachedCardMetrics[i] = {
+                    left: runningLeft,
+                    width,
+                    baseHeaderWidth: width,
+                    fullHeaderWidth: width
+                };
+                runningLeft += width + gap;
+
                 const idxStr = String(i);
                 if (card.dataset.trackIdx !== idxStr) {
                     card.dataset.trackIdx = idxStr;
                 }
-            }
-            for (let i = 0; i < overflowUpdates.length; i++) {
-                const u = overflowUpdates[i];
-                u.textsWrap.classList.toggle("is-overflowing", u.shouldOverflow);
             }
 
             initialFirstCardIndex = isDesktopInfinite && total > activeFilteredCount ? activeFilteredCount : 0;
@@ -1181,8 +1299,8 @@
             if (isInitialScrollLocked() && isDesktopInfinite) {
                 track.classList.add("is-at-start");
             }
+            syncMountedWindow(true, skipOverflowCheck);
             syncTrackTransform();
-            syncOffscreenCardVisibility(true);
         };
 
         // Collision occlusion is deprecated since headers now ping-pong marquee within card width
@@ -1331,6 +1449,7 @@
                 if (!isMounted) {
                     desktopVideoPool.push({ card, video, videoSrc });
                 }
+                card.classList.add("is-video-active");
 
                 if (video.getAttribute("src") !== videoSrc) {
                     video.setAttribute("src", videoSrc);
@@ -1378,6 +1497,7 @@
 
                 configurePreviewVideo(video);
                 registerDesktopHoverVideo(card, video);
+                card.classList.add("is-video-active");
 
                 if (video.getAttribute("src") !== previewSrc) {
                     video.setAttribute("src", previewSrc);
@@ -1406,6 +1526,7 @@
             }
             if (!card) return;
             card.classList.remove("is-video-playing");
+            card.classList.remove("is-video-active");
             const video = card._previewVideo || getValidVideo(card);
             if (!video) return;
             if (!video.paused) video.pause();
@@ -1534,8 +1655,10 @@
             }
             const clones = cardsByUniqueKey.get(uniqueKey);
             let didChangeDesktop = false;
+            const parsedRatio = parseAspectRatioNum(aspect);
             if (clones && clones.length) {
                 clones.forEach((clone) => {
+                    clone._aspectRatioNum = parsedRatio;
                     const wrap = clone.querySelector(".project-media-wrap");
                     if (wrap && wrap.style.aspectRatio !== aspect && pendingAspectUpdates.get(wrap) !== aspect) {
                         if (shouldScheduleRecalc) {
@@ -1544,10 +1667,6 @@
                             wrap.style.aspectRatio = aspect;
                         }
                         didChangeDesktop = true;
-                    }
-                    const cloneImg = clone.querySelector(".project-img") || clone.querySelector("img");
-                    if (cloneImg && cloneImg.getAttribute("loading") !== "eager") {
-                        cloneImg.setAttribute("loading", "eager");
                     }
                 });
             }
@@ -1608,7 +1727,9 @@
                 }
                 // Slightly favor cards ahead of viewport while keeping wrap neighbors close behind high priority
                 const priorityDist = dist >= -200 ? Math.max(0, dist) : Math.abs(dist) * 1.25;
-                candidates.push({ card, img, key, priorityDist });
+                if (priorityDist <= (window.innerWidth || 1440) * 3.5) {
+                    candidates.push({ card, img, key, priorityDist });
+                }
             }
 
             if (!candidates.length || inFlightPreloadKeys.size >= MAX_CONCURRENT_PRELOADS) return;
@@ -1620,22 +1741,38 @@
                 inFlightPreloadKeys.add(key);
                 img.setAttribute("loading", "eager");
 
-                const finish = () => {
+                const finish = (loadedImg) => {
+                    const srcImg = loadedImg || img;
                     inFlightPreloadKeys.delete(key);
                     preloadedUniqueKeys.add(key);
-                    if (img.naturalWidth && img.naturalHeight) {
-                        const aspect = `${img.naturalWidth} / ${img.naturalHeight}`;
+                    if (srcImg.naturalWidth && srcImg.naturalHeight) {
+                        const aspect = `${srcImg.naturalWidth} / ${srcImg.naturalHeight}`;
                         recordAssetAspect(img, aspect);
                         syncAspectAcrossSets(key, aspect, true);
                     }
                     scheduleLookaheadPreload(30);
                 };
 
-                if (img.complete) {
-                    finish();
+                if (img.complete && img.naturalWidth > 0) {
+                    finish(img);
+                } else if (img.isConnected) {
+                    img.addEventListener("load", () => finish(img), { once: true, signal });
+                    img.addEventListener("error", () => finish(img), { once: true, signal });
                 } else {
-                    img.addEventListener("load", finish, { once: true, signal });
-                    img.addEventListener("error", finish, { once: true, signal });
+                    const pre = new Image();
+                    pre.decoding = "async";
+                    const sizesAttr = img.getAttribute("sizes");
+                    const srcsetAttr = img.getAttribute("srcset");
+                    const srcAttr = img.getAttribute("src");
+                    if (sizesAttr) pre.sizes = sizesAttr;
+                    if (srcsetAttr) pre.srcset = srcsetAttr;
+                    if (srcAttr) pre.src = srcAttr;
+                    if (pre.complete && pre.naturalWidth > 0) {
+                        finish(pre);
+                    } else {
+                        pre.addEventListener("load", () => finish(pre), { once: true, signal });
+                        pre.addEventListener("error", () => finish(pre), { once: true, signal });
+                    }
                 }
             }
         };
@@ -1696,8 +1833,10 @@
                     mediaWrap.style.aspectRatio = aspect;
                     recordAssetAspect(img, aspect);
                 }
+                card._aspectRatioNum = parseAspectRatioNum(mediaWrap.style.aspectRatio || knownAspect);
 
                 lockNaturalAspect(img, mediaWrap, (aspect) => {
+                    card._aspectRatioNum = parseAspectRatioNum(aspect);
                     if (uniqueKey) {
                         preloadedUniqueKeys.add(uniqueKey);
                         syncAspectAcrossSets(uniqueKey, aspect, true);
@@ -1705,6 +1844,8 @@
                         scheduleMetricsRecalc();
                     }
                 });
+            } else {
+                card._aspectRatioNum = 16 / 9;
             }
 
             // Ensure project-texts-wrap and project-texts-inner exist defensively
@@ -1736,7 +1877,7 @@
             };
 
             card.addEventListener("mouseenter", () => {
-                if (isWheelActive || isDragging) return;
+                if (isTrackCoastingOrMoving()) return;
                 hoveredCardIndex = getLiveCardIdx();
                 track.classList.add("is-hovering-card");
                 card.classList.add("is-hovered");
@@ -1759,7 +1900,7 @@
             const link = card.querySelector(".project-link");
             if (link) {
                 link.addEventListener("focus", () => {
-                    if (isWheelActive || isDragging) return;
+                    if (isTrackCoastingOrMoving()) return;
                     hoveredCardIndex = getLiveCardIdx();
                     track.classList.add("is-hovering-card");
                     card.classList.add("is-hovered");
@@ -1824,9 +1965,13 @@
             trackCards = [];
             cardsByUniqueKey.clear();
             cachedCardMetrics = [];
+            mountedCardsSet.clear();
+            mountedStart = -1;
+            mountedEnd = -1;
+            mountedMinLeft = 0;
+            mountedMaxRight = 0;
             hoveredCardIndex = -1;
             lastVideoSyncScrollPos = -999999;
-            lastCullScrollPos = -999999;
             inFlightPreloadKeys.clear();
             singleSetWidth = 0;
             const wasInteracted = userHasInteractedDesktop;
@@ -1855,7 +2000,6 @@
 
             const setsNeeded = computeDesktopSetsNeeded(count);
             currentSetCount = setsNeeded;
-            const fragment = document.createDocumentFragment();
             let globalIdx = 0;
 
             for (let s = 0; s < setsNeeded; s++) {
@@ -1888,13 +2032,11 @@
                         }
                     }
                     bindDesktopCard(clone);
-                    fragment.appendChild(clone);
                     trackCards.push(clone);
                     globalIdx += 1;
                 });
             }
 
-            track.appendChild(fragment);
             initialFirstCardIndex = isDesktopInfinite ? activeFilteredCount : 0;
 
             measureDesktopMetrics({
@@ -1996,7 +2138,9 @@
                 clearTimeout(wheelIdleTimer);
                 wheelIdleTimer = setTimeout(() => {
                     isWheelActive = false;
-                    track.classList.remove("is-wheel-scrolling");
+                    if (!isTrackCoastingOrMoving()) {
+                        track.classList.remove("is-wheel-scrolling");
+                    }
                     scheduleDesktopVideoSync(40);
                 }, 140);
 
@@ -2206,6 +2350,7 @@
                             didWrap = true;
                         }
                         if (didWrap && isGalleryRevealed) {
+                            syncMountedWindow(true, false);
                             lastVideoSyncScrollPos = scrollPos;
                             scheduleDesktopVideoSync(0);
                         }
@@ -2217,6 +2362,10 @@
                     const stage2Alpha = 1 - Math.pow(1 - 0.12, dtScale);
                     targetPos += (rawTargetPos - targetPos) * stage1Alpha;
                     scrollPos += (targetPos - scrollPos) * stage2Alpha;
+                }
+
+                if (track.classList.contains("is-wheel-scrolling") && !isTrackCoastingOrMoving()) {
+                    track.classList.remove("is-wheel-scrolling");
                 }
 
                 if (renderedTrackPos === null || Math.abs(renderedTrackPos - scrollPos) > 0.02) {
@@ -3318,24 +3467,19 @@
                                     currentFiltered = masterCards.slice();
 
                                     for (let s = currentSetCount - 1; s >= 0; s--) {
-                                        const insertBeforeEl = s < currentSetCount - 1 ? trackCards[(s + 1) * prevCount] : null;
-                                        const frag = document.createDocumentFragment();
+                                        const insertIdx = (s + 1) * prevCount;
+                                        const newClonesForSet = [];
                                         newAddedClones.forEach((tpl) => {
                                             const clone = tpl.cloneNode(true);
                                             clone.dataset.setIndex = String(s);
                                             if (s > 0) clone.setAttribute("aria-hidden", "true");
                                             if (s === 1) clone.setAttribute("data-initial-visible", "true");
                                             bindDesktopCard(clone);
-                                            frag.appendChild(clone);
+                                            newClonesForSet.push(clone);
                                         });
-                                        if (insertBeforeEl) {
-                                            track.insertBefore(frag, insertBeforeEl);
-                                        } else {
-                                            track.appendChild(frag);
-                                        }
+                                        trackCards.splice(insertIdx, 0, ...newClonesForSet);
                                     }
 
-                                    trackCards = Array.from(track.children);
                                     rebuildCardsByKeyMap();
                                     initialFirstCardIndex = isDesktopInfinite ? activeFilteredCount : 0;
 
@@ -3561,6 +3705,7 @@
             }
 
             if (!currentIsMobile) {
+                cachedTrackGap = null;
                 measureDesktopMetrics({ preserveAnchor: true });
                 checkHeaderCollisions();
                 if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {

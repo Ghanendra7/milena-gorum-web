@@ -421,7 +421,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.4s ease, visibility 0.4s ease;
-    will-change: opacity;
 }
 
 .projects-section.is-ready .desktop-gallery-stage,
@@ -450,6 +449,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 
 .projects-track {
     position: relative;
+    height: calc(var(--card-height, 50vh) + 38px);
     padding-top: 38px;
     will-change: transform;
     -webkit-transform: translate3d(0, 0, 0);
@@ -461,12 +461,26 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     contain: layout style;
 }
 
-.project-card.is-offscreen-culled {
-    visibility: hidden;
+.projects-track > .project-card {
+    position: absolute;
+    top: 38px;
+    left: 0;
+}
+
+.projects-track > .project-card .project-link {
+    display: block;
+    width: 100%;
 }
 
 .projects-track.is-wheel-scrolling {
     pointer-events: none;
+}
+
+.projects-track.is-wheel-scrolling .project-media-wrap,
+.projects-track.is-wheel-scrolling .project-header,
+.projects-track.is-wheel-scrolling .project-client,
+.projects-track.is-wheel-scrolling .project-subtitle {
+    transition: none !important;
 }
 
 /* Hide nested raw Webflow CMS subcategory list inside cards */
@@ -487,11 +501,10 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 .project-media-wrap {
     position: relative;
     height: var(--card-height, 50vh);
-    width: auto;
+    width: 100%;
     aspect-ratio: 16 / 9;
-    min-width: calc(var(--card-height, 50vh) * (9 / 16));
+    min-width: 0;
     overflow: hidden;
-    contain: layout style paint;
     background-color: var(--media-bg-color);
 }
 
@@ -504,6 +517,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 }
 
 .project-video-embed {
+    display: none;
     position: absolute;
     inset: 0;
     width: 100%;
@@ -514,7 +528,12 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 
+.project-card.is-video-active .project-video-embed {
+    display: block;
+}
+
 .project-card.is-video-playing .project-video-embed {
+    display: block;
     z-index: 2;
     visibility: visible;
     opacity: 1;
@@ -566,6 +585,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     box-sizing: border-box !important;
     overflow: visible !important;
     padding-bottom: 4px !important;
+    z-index: auto !important;
 }
 
 .project-number-text,
