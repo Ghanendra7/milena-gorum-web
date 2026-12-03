@@ -345,10 +345,10 @@ function initOsmoBoilerplate() {
 
             const isMobile = window.innerWidth <= 1024;
             curtain.style.transition = "none";
-            const initialHidden = isMobile ? [homeLogo] : [homeLogo, homeNavLinks];
-            gsap.set(initialHidden.filter(Boolean), { opacity: 0 });
-            if (isMobile && homeNavLinks) {
-                gsap.set(homeNavLinks, { opacity: 1 });
+            if (isMobile) {
+                gsap.set([homeLogo, homeNavLinks].filter(Boolean), { opacity: 1 });
+            } else {
+                gsap.set([homeLogo, homeNavLinks].filter(Boolean), { opacity: 0 });
             }
             if (section) section.classList.add("home-entrance-active");
             gsap.set(curtain, { opacity: 1, visibility: "visible", display: "block" });
@@ -370,13 +370,16 @@ function initOsmoBoilerplate() {
             };
 
             const tl = gsap.timeline({ onComplete: finishEntrance });
-            // 0.0s -> 0.6s: "Milena Gorum" fades in (0.6s, ease-in)
-            tl.to(homeLogo, { opacity: 1, duration: 0.6, ease: "power1.in" }, 0);
-            // 0.6s -> 1.4s: hold on black (0.8s)
-            // 1.4s -> 3.4s: black curtain fades out (2.0s, ease-out) and desktop nav links fade in
-            tl.to(curtain, { opacity: 0, duration: 2.0, ease: "power1.out" }, 1.4);
-            if (!isMobile && homeNavLinks) {
-                tl.to(homeNavLinks, { opacity: 1, duration: 2.0, ease: "power1.out" }, 1.4);
+            if (isMobile) {
+                // Mobile: "Milena Gorum" and nav links visible from start; hold 0.8s, then 2.0s curtain fade-out
+                tl.to(curtain, { opacity: 0, duration: 2.0, ease: "power1.out" }, 0.8);
+            } else {
+                // Desktop: 0.0s -> 0.6s logo fade-in, 0.6s -> 1.4s hold (0.8s), 1.4s -> 3.4s curtain & nav fade
+                tl.to(homeLogo, { opacity: 1, duration: 0.6, ease: "power1.in" }, 0);
+                tl.to(curtain, { opacity: 0, duration: 2.0, ease: "power1.out" }, 1.4);
+                if (homeNavLinks) {
+                    tl.to(homeNavLinks, { opacity: 1, duration: 2.0, ease: "power1.out" }, 1.4);
+                }
             }
         });
     }
