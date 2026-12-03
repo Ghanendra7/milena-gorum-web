@@ -442,7 +442,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     overflow: visible;
     cursor: grab;
     touch-action: none;
-    -webkit-overflow-scrolling: touch;
 }
 
 .projects-track-wrapper.is-dragging {
@@ -453,17 +452,20 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     position: relative;
     padding-top: 38px;
     will-change: transform;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
     -webkit-transform: translate3d(0, 0, 0);
     transform: translate3d(0, 0, 0);
 }
 
 .project-card {
     flex-shrink: 0;
+    contain: layout style;
 }
 
-.projects-track.is-wheel-scrolling .project-card {
+.project-card.is-offscreen-culled {
+    visibility: hidden;
+}
+
+.projects-track.is-wheel-scrolling {
     pointer-events: none;
 }
 
@@ -489,7 +491,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     aspect-ratio: 16 / 9;
     min-width: calc(var(--card-height, 50vh) * (9 / 16));
     overflow: hidden;
-    contain: layout style;
+    contain: layout style paint;
     background-color: var(--media-bg-color);
 }
 
@@ -499,8 +501,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     max-width: none;
     object-fit: cover;
     display: block;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
 }
 
 .project-video-embed {
@@ -509,13 +509,13 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     width: 100%;
     height: 100%;
     pointer-events: none;
-    z-index: 2;
     visibility: hidden;
     opacity: 0;
     transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 
 .project-card.is-video-playing .project-video-embed {
+    z-index: 2;
     visibility: visible;
     opacity: 1;
 }

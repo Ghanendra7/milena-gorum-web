@@ -798,6 +798,8 @@
         let renderedTrackPos = null;
         let lastPreloadScrollPos = -999999;
         let lastVideoSyncScrollPos = -999999;
+        let lastCullScrollPos = -999999;
+        let needsPostCoastVideoSync = false;
         let isCoveringRebuildScheduled = false;
 
         const preloadedUniqueKeys = new Set();
@@ -807,9 +809,32 @@
             return !userHasInteractedDesktop && !hasMarqueeMoved && !isRestoreFromDetail;
         };
 
+        const syncOffscreenCardVisibility = (force = false) => {
+            if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
+            if (!force && Math.abs(scrollPos - lastCullScrollPos) < 120) return;
+            lastCullScrollPos = scrollPos;
+
+            const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
+            const buffer = Math.max(800, viewportW * 1.25);
+            const minX = scrollPos - buffer;
+            const maxX = scrollPos + viewportW + buffer;
+
+            for (let i = 0; i < trackCards.length; i++) {
+                const m = cachedCardMetrics[i];
+                const card = trackCards[i];
+                if (!m || !card) continue;
+                const shouldCull = (m.left + m.width < minX) || (m.left > maxX);
+                if (card._isOffscreenCulled !== shouldCull) {
+                    card._isOffscreenCulled = shouldCull;
+                    card.classList.toggle("is-offscreen-culled", shouldCull);
+                }
+            }
+        };
+
         const syncTrackTransform = () => {
             track.style.transform = `translate3d(${(-scrollPos).toFixed(2)}px, 0, 0)`;
             renderedTrackPos = scrollPos;
+            syncOffscreenCardVisibility(false);
         };
 
         const getInitialScrollPos = () => {
@@ -1157,6 +1182,7 @@
                 track.classList.add("is-at-start");
             }
             syncTrackTransform();
+            syncOffscreenCardVisibility(true);
         };
 
         // Collision occlusion is deprecated since headers now ping-pong marquee within card width
@@ -1183,6 +1209,7 @@
         };
 
         const isDesktopVideoSyncBlocked = () => {
+            const isCoastingFast = Math.abs(targetPos - scrollPos) > 12 || Math.abs(rawTargetPos - targetPos) > 8;
             return Boolean(
                 isMobileLayout() ||
                 !isGalleryRevealed ||
@@ -1192,7 +1219,8 @@
                 isZoomAnimating ||
                 isHolding ||
                 isDragging ||
-                isWheelActive
+                isWheelActive ||
+                isCoastingFast
             );
         };
 
@@ -1798,6 +1826,7 @@
             cachedCardMetrics = [];
             hoveredCardIndex = -1;
             lastVideoSyncScrollPos = -999999;
+            lastCullScrollPos = -999999;
             inFlightPreloadKeys.clear();
             singleSetWidth = 0;
             const wasInteracted = userHasInteractedDesktop;
@@ -2201,12 +2230,17 @@
 
                 if (
                     shouldAutoplayGalleryVideos &&
-                    isGalleryRevealed &&
-                    !isDesktopVideoSyncBlocked() &&
-                    Math.abs(scrollPos - lastVideoSyncScrollPos) > 48
+                    isGalleryRevealed
                 ) {
-                    lastVideoSyncScrollPos = scrollPos;
-                    scheduleDesktopVideoSync(80);
+                    if (isDesktopVideoSyncBlocked()) {
+                        if (Math.abs(scrollPos - lastVideoSyncScrollPos) > 48) {
+                            needsPostCoastVideoSync = true;
+                        }
+                    } else if (needsPostCoastVideoSync || Math.abs(scrollPos - lastVideoSyncScrollPos) > 48) {
+                        needsPostCoastVideoSync = false;
+                        lastVideoSyncScrollPos = scrollPos;
+                        scheduleDesktopVideoSync(80);
+                    }
                 }
             }
         };
