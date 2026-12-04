@@ -320,8 +320,30 @@ function initOsmoBoilerplate() {
             resetPage(next);
 
             const ns = next?.getAttribute("data-barba-namespace") || "";
-            if (ns !== "home" || !window.__mgHomeEntranceActive) {
+            if (ns !== "home" || reducedMotion) {
                 resolve();
+                return;
+            }
+
+            if (!window.__mgHomeEntranceActive) {
+                const homeLogo = next.querySelector(".home-logo");
+                const homeNavLinks = next.querySelector(".home-nav-links");
+                const projectInfo = next.querySelector(".home-project-info");
+                const textEls = [homeLogo, homeNavLinks, projectInfo].filter(Boolean);
+                if (!textEls.length) {
+                    resolve();
+                    return;
+                }
+                gsap.set(textEls, { opacity: 0 });
+                gsap.to(textEls, {
+                    opacity: 1,
+                    duration: 0.6,
+                    ease: "power1.out",
+                    onComplete: () => {
+                        gsap.set(textEls, { clearProps: "opacity" });
+                        resolve();
+                    },
+                });
                 return;
             }
 
@@ -1473,7 +1495,8 @@ function initOsmoBoilerplate() {
                 async once(data) {
                     initOnceFunctions();
                     const ns = data.next?.container?.getAttribute("data-barba-namespace") || "";
-                    if (ns === "home" && !reducedMotion) {
+                    const isMobile = window.innerWidth <= 1024;
+                    if (ns === "home" && !reducedMotion && !isMobile) {
                         window.__mgHomeEntranceActive = true;
                     }
                     mountPage(data.next.container);
