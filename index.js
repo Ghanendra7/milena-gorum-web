@@ -20,7 +20,7 @@
     // ----------------------------------------------------
     // INDEX PING-PONG MARQUEE & OVERFLOW FADE ENGINE
     // ----------------------------------------------------
-    const INDEX_MARQUEE_EDGE_OVERSCROLL = 16;
+    const INDEX_MARQUEE_EDGE_OVERSCROLL = 8;
 
     const updateIndexStopFade = (wrap, x) => {
         if (!wrap) return;
