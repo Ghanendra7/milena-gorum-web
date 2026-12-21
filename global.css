@@ -601,6 +601,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     max-width: 100% !important;
     overflow: hidden !important;
     position: relative !important;
+    isolation: isolate;
     white-space: nowrap !important;
     padding-top: 4px !important;
     margin-top: -4px !important;
@@ -608,38 +609,49 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     margin-bottom: -8px !important;
 }
 
-/* Subtle Edge-Fade Masks on Overflowing Project Header Text */
-.project-texts-wrap.is-overflowing {
-    -webkit-mask-image: linear-gradient(
-        to right,
-        rgba(0, 0, 0, var(--mask-left, 1)) 0px,
-        #000000 16px,
-        #000000 calc(100% - var(--mask-right-size, 36px)),
-        rgba(0, 0, 0, 0) 100%
-    );
-    mask-image: linear-gradient(
-        to right,
-        rgba(0, 0, 0, var(--mask-left, 1)) 0px,
-        #000000 16px,
-        #000000 calc(100% - var(--mask-right-size, 36px)),
-        rgba(0, 0, 0, 0) 100%
-    );
+/* Subtle Edge-Fade Gradients on Overflowing Project Header Text */
+.project-texts-wrap.is-overflowing::before,
+.project-texts-wrap.is-overflowing::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none !important;
+    transform: translateZ(0);
+    z-index: 2;
 }
 
-.project-card.is-hovered .project-texts-wrap.is-overflowing {
-    --mask-right-size: 16px;
+.project-texts-wrap.is-overflowing::before {
+    left: -2px;
+    width: 18px;
+    background: linear-gradient(to left, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
+    opacity: var(--fade-left, 0);
+}
+
+.project-texts-wrap.is-overflowing::after {
+    right: -2px;
+    width: 38px;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 95%, #ffffff 100%);
+    opacity: 1;
+    transition: width 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.project-card.is-hovered .project-texts-wrap.is-overflowing::after {
+    width: 18px;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
 }
 
 @media (hover: hover) and (pointer: fine) {
-    .project-card:hover .project-texts-wrap.is-overflowing {
-        --mask-right-size: 16px;
+    .project-card:hover .project-texts-wrap.is-overflowing::after {
+        width: 18px;
+        background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
     }
 }
 
 /* When zoomed out to minimum size and unhovered, hide fades */
-.projects-section.is-min-size .project-card:not(.is-hovered) .project-texts-wrap {
-    -webkit-mask-image: none;
-    mask-image: none;
+.projects-section.is-min-size .project-card:not(.is-hovered) .project-texts-wrap::before,
+.projects-section.is-min-size .project-card:not(.is-hovered) .project-texts-wrap::after {
+    opacity: 0 !important;
 }
 
 .project-texts-inner {
@@ -1521,36 +1533,50 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     box-sizing: border-box !important;
 }
 
-/* Subtle Edge-Fade Masks on Overflowing Client Name and Sub-title */
-.index-client-wrap.is-overflowing,
-.index-title-wrap.is-overflowing {
-    -webkit-mask-image: linear-gradient(
-        to right,
-        rgba(0, 0, 0, var(--mask-left, 1)) 0px,
-        #000000 16px,
-        #000000 calc(100% - var(--mask-right-size, 36px)),
-        rgba(0, 0, 0, 0) 100%
-    );
-    mask-image: linear-gradient(
-        to right,
-        rgba(0, 0, 0, var(--mask-left, 1)) 0px,
-        #000000 16px,
-        #000000 calc(100% - var(--mask-right-size, 36px)),
-        rgba(0, 0, 0, 0) 100%
-    );
+/* Subtle Edge-Fade Gradients on Overflowing Client Name and Sub-title */
+.index-client-wrap.is-overflowing::before,
+.index-title-wrap.is-overflowing::before,
+.index-client-wrap.is-overflowing::after,
+.index-title-wrap.is-overflowing::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none !important;
+    transform: translateZ(0);
+    z-index: 2;
 }
 
-.index-row.is-hovered .index-client-wrap.is-overflowing,
-.index-row.is-hovered .index-title-wrap.is-overflowing,
-.index-row.is-expanded .index-client-wrap.is-overflowing,
-.index-row.is-expanded .index-title-wrap.is-overflowing {
-    --mask-right-size: 16px;
+.index-client-wrap.is-overflowing::before,
+.index-title-wrap.is-overflowing::before {
+    left: -2px;
+    width: 18px;
+    background: linear-gradient(to left, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
+    opacity: var(--fade-left, 0);
+}
+
+.index-client-wrap.is-overflowing::after,
+.index-title-wrap.is-overflowing::after {
+    right: -2px;
+    width: 38px;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 95%, #ffffff 100%);
+    opacity: 1;
+    transition: width 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.index-row.is-hovered .index-client-wrap.is-overflowing::after,
+.index-row.is-hovered .index-title-wrap.is-overflowing::after,
+.index-row.is-expanded .index-client-wrap.is-overflowing::after,
+.index-row.is-expanded .index-title-wrap.is-overflowing::after {
+    width: 18px;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
 }
 
 @media (hover: hover) and (pointer: fine) {
-    .index-row:hover .index-client-wrap.is-overflowing,
-    .index-row:hover .index-title-wrap.is-overflowing {
-        --mask-right-size: 16px;
+    .index-row:hover .index-client-wrap.is-overflowing::after,
+    .index-row:hover .index-title-wrap.is-overflowing::after {
+        width: 18px;
+        background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, #ffffff 85%, #ffffff 100%);
     }
 }
 

@@ -24,10 +24,10 @@
 
     const updateIndexStopFade = (wrap, x) => {
         if (!wrap) return;
-        const leftFade = x < 0
+        const leftOpacity = x < 0
             ? Math.min(1, Math.max(0, -x / 4))
             : Math.min(1, Math.max(0, x / INDEX_MARQUEE_EDGE_OVERSCROLL));
-        wrap.style.setProperty("--mask-left", (1 - leftFade).toFixed(3));
+        wrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
     };
 
     const killIndexMarquees = () => {
@@ -40,7 +40,7 @@
             const wraps = indexScope.querySelectorAll(".index-client-wrap, .index-title-wrap");
             wraps.forEach((wrap) => {
                 wrap._marqueeTl = null;
-                wrap.style.removeProperty("--mask-left");
+                wrap.style.removeProperty("--fade-left");
                 const textEl = wrap._textEl || wrap.querySelector(".index-col-client, .index-col-title");
                 if (textEl && typeof gsap !== "undefined") {
                     try {
@@ -67,7 +67,7 @@
                 wrap._marqueeTl = null;
             }
             gsap.killTweensOf(textEl);
-            wrap.style.setProperty("--mask-left", "1");
+            wrap.style.setProperty("--fade-left", "0");
 
             const targetX = -(overflowDistance + INDEX_MARQUEE_EDGE_OVERSCROLL);
             const startX = INDEX_MARQUEE_EDGE_OVERSCROLL;
@@ -98,10 +98,9 @@
                     const x = gsap.getProperty(textEl, "x") || 0;
                     if (x <= -4) {
                         hasEnteredLeftFade = true;
-                        wrap.style.setProperty("--mask-left", "0");
+                        wrap.style.setProperty("--fade-left", "1");
                     } else {
-                        const leftFade = Math.min(1, Math.max(0, -x / 4));
-                        wrap.style.setProperty("--mask-left", (1 - leftFade).toFixed(3));
+                        wrap.style.setProperty("--fade-left", Math.min(1, Math.max(0, -x / 4)).toFixed(3));
                     }
                 }
             });
@@ -131,7 +130,7 @@
                 gsap.killTweensOf(textEl);
                 if (immediate) {
                     gsap.set(textEl, { x: 0 });
-                    wrap.style.removeProperty("--mask-left");
+                    wrap.style.removeProperty("--fade-left");
                 } else {
                     const currentX = gsap.getProperty(textEl, "x") || 0;
                     if (Math.abs(currentX) > 0.5) {
@@ -145,12 +144,12 @@
                                 updateIndexStopFade(wrap, gsap.getProperty(textEl, "x") || 0);
                             },
                             onComplete: () => {
-                                wrap.style.removeProperty("--mask-left");
+                                wrap.style.removeProperty("--fade-left");
                             }
                         });
                     } else {
                         gsap.set(textEl, { x: 0 });
-                        wrap.style.removeProperty("--mask-left");
+                        wrap.style.removeProperty("--fade-left");
                     }
                 }
             }

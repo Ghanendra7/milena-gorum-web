@@ -1672,10 +1672,10 @@
 
         const updateHeaderStopFade = (textsWrap, x) => {
             if (!textsWrap) return;
-            const leftFade = x < 0
+            const leftOpacity = x < 0
                 ? Math.min(1, Math.max(0, -x / 4))
                 : Math.min(1, Math.max(0, x / HEADER_MARQUEE_EDGE_OVERSCROLL));
-            textsWrap.style.setProperty("--mask-left", (1 - leftFade).toFixed(3));
+            textsWrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
         };
 
         const stopHeaderMarquee = (card) => {
@@ -1702,13 +1702,13 @@
                             },
                             onComplete: () => {
                                 gsap.set(inner, { clearProps: "transform,x" });
-                                textsWrap.style.removeProperty("--mask-left");
+                                textsWrap.style.removeProperty("--fade-left");
                             }
                         });
                     } else {
                         gsap.set(inner, { clearProps: "transform,x" });
                         if (textsWrap) {
-                            textsWrap.style.removeProperty("--mask-left");
+                            textsWrap.style.removeProperty("--fade-left");
                         }
                     }
                 }
@@ -1746,7 +1746,7 @@
 
             if (overflowDistance > 1) {
                 activeHeaderMarqueeCard = card;
-                textsWrap.style.setProperty("--mask-left", "1");
+                textsWrap.style.setProperty("--fade-left", "0");
 
                 const targetX = -(overflowDistance + HEADER_MARQUEE_EDGE_OVERSCROLL);
                 const startX = HEADER_MARQUEE_EDGE_OVERSCROLL;
@@ -1776,10 +1776,9 @@
                         const x = gsap.getProperty(inner, "x") || 0;
                         if (x <= -4) {
                             hasEnteredLeftFade = true;
-                            textsWrap.style.setProperty("--mask-left", "0");
+                            textsWrap.style.setProperty("--fade-left", "1");
                         } else {
-                            const leftFade = Math.min(1, Math.max(0, -x / 4));
-                            textsWrap.style.setProperty("--mask-left", (1 - leftFade).toFixed(3));
+                            textsWrap.style.setProperty("--fade-left", Math.min(1, Math.max(0, -x / 4)).toFixed(3));
                         }
                     }
                 });
@@ -1795,7 +1794,7 @@
                     .add(loopTl);
             } else {
                 gsap.set(inner, { x: 0 });
-                textsWrap.style.removeProperty("--mask-left");
+                textsWrap.style.removeProperty("--fade-left");
             }
         };
 
