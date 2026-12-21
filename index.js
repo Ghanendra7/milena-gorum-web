@@ -24,10 +24,9 @@
 
     const updateIndexStopFade = (wrap, x) => {
         if (!wrap) return;
-        const leftOpacity = x < 0
-            ? Math.min(1, Math.max(0, -x / 4))
-            : Math.min(1, Math.max(0, x / INDEX_MARQUEE_EDGE_OVERSCROLL));
-        wrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
+        if (Math.abs(x) <= 2) {
+            wrap.classList.remove("is-marquee-fading-left");
+        }
     };
 
     const killIndexMarquees = () => {
@@ -40,7 +39,7 @@
             const wraps = indexScope.querySelectorAll(".index-client-wrap, .index-title-wrap");
             wraps.forEach((wrap) => {
                 wrap._marqueeTl = null;
-                wrap.style.removeProperty("--fade-left");
+                wrap.classList.remove("is-marquee-fading-left");
                 const textEl = wrap._textEl || wrap.querySelector(".index-col-client, .index-col-title");
                 if (textEl && typeof gsap !== "undefined") {
                     try {
@@ -67,7 +66,7 @@
                 wrap._marqueeTl = null;
             }
             gsap.killTweensOf(textEl);
-            wrap.style.setProperty("--fade-left", "0");
+            wrap.classList.remove("is-marquee-fading-left");
 
             const targetX = -(overflowDistance + INDEX_MARQUEE_EDGE_OVERSCROLL);
             const startX = INDEX_MARQUEE_EDGE_OVERSCROLL;
@@ -96,11 +95,9 @@
                 onUpdate: () => {
                     if (hasEnteredLeftFade) return;
                     const x = gsap.getProperty(textEl, "x") || 0;
-                    if (x <= -4) {
+                    if (x <= -2) {
                         hasEnteredLeftFade = true;
-                        wrap.style.setProperty("--fade-left", "1");
-                    } else {
-                        wrap.style.setProperty("--fade-left", Math.min(1, Math.max(0, -x / 4)).toFixed(3));
+                        wrap.classList.add("is-marquee-fading-left");
                     }
                 }
             });
@@ -130,7 +127,7 @@
                 gsap.killTweensOf(textEl);
                 if (immediate) {
                     gsap.set(textEl, { x: 0 });
-                    wrap.style.removeProperty("--fade-left");
+                    wrap.classList.remove("is-marquee-fading-left");
                 } else {
                     const currentX = gsap.getProperty(textEl, "x") || 0;
                     if (Math.abs(currentX) > 0.5) {
@@ -144,12 +141,12 @@
                                 updateIndexStopFade(wrap, gsap.getProperty(textEl, "x") || 0);
                             },
                             onComplete: () => {
-                                wrap.style.removeProperty("--fade-left");
+                                wrap.classList.remove("is-marquee-fading-left");
                             }
                         });
                     } else {
                         gsap.set(textEl, { x: 0 });
-                        wrap.style.removeProperty("--fade-left");
+                        wrap.classList.remove("is-marquee-fading-left");
                     }
                 }
             }
