@@ -893,30 +893,35 @@
         };
 
         const checkMountedCardOverflow = (cards) => {
+            const isMinSize = Boolean(section && section.classList.contains("is-min-size"));
+            const checkKey = `${currentVh}_${isMinSize ? 1 : 0}`;
             const reads = [];
             for (let i = 0; i < cards.length; i++) {
                 const card = cards[i];
-                if (!card || !card.isConnected || card._overflowCheckedVh === currentVh) continue;
+                if (!card || !card.isConnected || card._overflowCheckedVh === checkKey) continue;
                 let refs = card._cachedRefs;
                 if (!refs) {
                     const textsWrap = card.querySelector(".project-texts-wrap");
                     refs = {
                         textsWrap,
+                        inner: textsWrap ? textsWrap.querySelector(".project-texts-inner") : null,
                         client: textsWrap ? textsWrap.querySelector(".project-client") : null
                     };
                     card._cachedRefs = refs;
                 }
-                if (!refs.textsWrap || !refs.client) continue;
-                reads.push({ card, textsWrap: refs.textsWrap, client: refs.client });
+                const targetEl = isMinSize ? refs.client : (refs.inner || refs.client);
+                if (!refs.textsWrap || !targetEl) continue;
+                reads.push({ card, textsWrap: refs.textsWrap, targetEl });
             }
             if (!reads.length) return;
             const updates = [];
             for (let i = 0; i < reads.length; i++) {
                 const r = reads[i];
-                const clientWidth = Math.ceil(r.client.scrollWidth || r.client.getBoundingClientRect().width);
                 const containerWidth = r.textsWrap.clientWidth;
-                const shouldOverflow = clientWidth >= containerWidth - 6;
-                r.card._overflowCheckedVh = currentVh;
+                if (containerWidth <= 0) continue;
+                const textWidth = Math.ceil(r.targetEl.scrollWidth || r.targetEl.getBoundingClientRect().width);
+                const shouldOverflow = textWidth > containerWidth + 1 || textWidth >= containerWidth - 6;
+                r.card._overflowCheckedVh = checkKey;
                 if (r.card._isOverflowing !== shouldOverflow) {
                     r.card._isOverflowing = shouldOverflow;
                     updates.push({ textsWrap: r.textsWrap, shouldOverflow });
@@ -1746,6 +1751,7 @@
 
             if (overflowDistance > 1) {
                 activeHeaderMarqueeCard = card;
+                textsWrap.classList.add("is-overflowing");
                 textsWrap.style.setProperty("--fade-left", "0");
 
                 const targetX = -(overflowDistance + HEADER_MARQUEE_EDGE_OVERSCROLL);
