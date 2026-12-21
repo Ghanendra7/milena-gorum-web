@@ -1673,7 +1673,7 @@
             video.currentTime = 0;
         };
 
-        const HEADER_MARQUEE_EDGE_OVERSCROLL = 8;
+        const HEADER_MARQUEE_EDGE_OVERSCROLL = 4;
 
         const updateHeaderStopFade = (textsWrap, x) => {
             if (!textsWrap) return;
