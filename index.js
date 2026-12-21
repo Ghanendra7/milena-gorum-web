@@ -20,11 +20,13 @@
     // ----------------------------------------------------
     // INDEX PING-PONG MARQUEE & OVERFLOW FADE ENGINE
     // ----------------------------------------------------
-    const INDEX_MARQUEE_END_OVERSCROLL = 24;
+    const INDEX_MARQUEE_EDGE_OVERSCROLL = 24;
 
-    const updateIndexEdgeFades = (wrap, x) => {
+    const updateIndexStopFade = (wrap, x) => {
         if (!wrap) return;
-        const leftOpacity = Math.min(1, Math.max(0, -x / 4));
+        const leftOpacity = x < 0
+            ? Math.min(1, Math.max(0, -x / 4))
+            : Math.min(1, Math.max(0, x / INDEX_MARQUEE_EDGE_OVERSCROLL));
         wrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
     };
 
@@ -65,35 +67,50 @@
                 wrap._marqueeTl = null;
             }
             gsap.killTweensOf(textEl);
-            updateIndexEdgeFades(wrap, 0);
+            wrap.style.setProperty("--fade-left", "0");
 
-            const targetX = -(overflowDistance + INDEX_MARQUEE_END_OVERSCROLL);
-            const duration = Math.max(3.0, Math.abs(targetX) / 26);
+            const targetX = -(overflowDistance + INDEX_MARQUEE_EDGE_OVERSCROLL);
+            const startX = INDEX_MARQUEE_EDGE_OVERSCROLL;
+            const introDuration = Math.max(3.0, Math.abs(targetX) / 26);
+            const loopDuration = Math.max(3.0, (startX - targetX) / 26);
+            let hasEnteredLeftFade = false;
+
+            const loopTl = gsap.timeline({ repeat: -1 });
+            loopTl
+                .to(textEl, {
+                    x: startX,
+                    duration: loopDuration,
+                    ease: "sine.inOut",
+                    force3D: true
+                }, "+=1.2")
+                .to(textEl, {
+                    x: targetX,
+                    duration: loopDuration,
+                    ease: "sine.inOut",
+                    force3D: true
+                }, "+=1.2");
 
             // Ping-pong rolling:
-            // 0.6s initial pause
-            // Roll past end so last word clears right fade
-            // Pause 1.2s at end
-            // Roll back to 0
-            // Pause 1.2s at start
+            // 0.6s initial pause at 0, roll past right end, then loop between +24 and -(overflow+24)
             const tl = gsap.timeline({
-                repeat: -1,
                 onUpdate: () => {
-                    updateIndexEdgeFades(wrap, gsap.getProperty(textEl, "x") || 0);
+                    if (hasEnteredLeftFade) return;
+                    const x = gsap.getProperty(textEl, "x") || 0;
+                    if (x <= -4) {
+                        hasEnteredLeftFade = true;
+                        wrap.style.setProperty("--fade-left", "1");
+                    } else {
+                        wrap.style.setProperty("--fade-left", Math.min(1, Math.max(0, -x / 4)).toFixed(3));
+                    }
                 }
             });
             tl.to(textEl, {
                 x: targetX,
-                duration: duration,
+                duration: introDuration,
                 ease: "sine.inOut",
                 force3D: true
             }, "+=0.6")
-            .to(textEl, {
-                x: 0,
-                duration: duration,
-                ease: "sine.inOut",
-                force3D: true
-            }, "+=1.2");
+            .add(loopTl);
 
             wrap._marqueeTl = tl;
             indexMarqueeTimelines.push(tl);
@@ -124,7 +141,7 @@
                             force3D: true,
                             overwrite: true,
                             onUpdate: () => {
-                                updateIndexEdgeFades(wrap, gsap.getProperty(textEl, "x") || 0);
+                                updateIndexStopFade(wrap, gsap.getProperty(textEl, "x") || 0);
                             },
                             onComplete: () => {
                                 wrap.style.removeProperty("--fade-left");

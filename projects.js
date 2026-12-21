@@ -1668,11 +1668,13 @@
             video.currentTime = 0;
         };
 
-        const HEADER_MARQUEE_END_OVERSCROLL = 24;
+        const HEADER_MARQUEE_EDGE_OVERSCROLL = 24;
 
-        const updateHeaderEdgeFades = (textsWrap, x) => {
+        const updateHeaderStopFade = (textsWrap, x) => {
             if (!textsWrap) return;
-            const leftOpacity = Math.min(1, Math.max(0, -x / 4));
+            const leftOpacity = x < 0
+                ? Math.min(1, Math.max(0, -x / 4))
+                : Math.min(1, Math.max(0, x / HEADER_MARQUEE_EDGE_OVERSCROLL));
             textsWrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
         };
 
@@ -1696,7 +1698,7 @@
                             force3D: true,
                             overwrite: "auto",
                             onUpdate: () => {
-                                updateHeaderEdgeFades(textsWrap, gsap.getProperty(inner, "x") || 0);
+                                updateHeaderStopFade(textsWrap, gsap.getProperty(inner, "x") || 0);
                             },
                             onComplete: () => {
                                 gsap.set(inner, { clearProps: "transform,x" });
@@ -1744,34 +1746,52 @@
 
             if (overflowDistance > 1) {
                 activeHeaderMarqueeCard = card;
-                updateHeaderEdgeFades(textsWrap, 0);
+                textsWrap.style.setProperty("--fade-left", "0");
 
-                const targetX = -(overflowDistance + HEADER_MARQUEE_END_OVERSCROLL);
+                const targetX = -(overflowDistance + HEADER_MARQUEE_EDGE_OVERSCROLL);
+                const startX = HEADER_MARQUEE_EDGE_OVERSCROLL;
                 // Subtle reading speed ~26px/sec, minimum 3.0s duration (matching Index page)
-                const duration = Math.max(3.0, Math.abs(targetX) / 26);
+                const introDuration = Math.max(3.0, Math.abs(targetX) / 26);
+                const loopDuration = Math.max(3.0, (startX - targetX) / 26);
+                let hasEnteredLeftFade = false;
 
-                activeHeaderMarqueeTimeline = gsap.timeline({
-                    repeat: -1,
-                    onUpdate: () => {
-                        updateHeaderEdgeFades(textsWrap, gsap.getProperty(inner, "x") || 0);
-                    }
-                });
-
-                // Match Index page: 0.6s initial pause,
-                // roll past end so last word clears right fade, pause 1.2s, roll back to 0, pause 1.2s
-                activeHeaderMarqueeTimeline
+                const loopTl = gsap.timeline({ repeat: -1 });
+                loopTl
                     .to(inner, {
-                        x: targetX,
-                        duration: duration,
+                        x: startX,
+                        duration: loopDuration,
                         ease: "sine.inOut",
                         force3D: true
-                    }, "+=0.6")
+                    }, "+=1.2")
                     .to(inner, {
-                        x: 0,
-                        duration: duration,
+                        x: targetX,
+                        duration: loopDuration,
                         ease: "sine.inOut",
                         force3D: true
                     }, "+=1.2");
+
+                activeHeaderMarqueeTimeline = gsap.timeline({
+                    onUpdate: () => {
+                        if (hasEnteredLeftFade) return;
+                        const x = gsap.getProperty(inner, "x") || 0;
+                        if (x <= -4) {
+                            hasEnteredLeftFade = true;
+                            textsWrap.style.setProperty("--fade-left", "1");
+                        } else {
+                            textsWrap.style.setProperty("--fade-left", Math.min(1, Math.max(0, -x / 4)).toFixed(3));
+                        }
+                    }
+                });
+
+                // 0.6s initial pause at 0, roll past right end, then ping-pong between +24 and -(overflow+24)
+                activeHeaderMarqueeTimeline
+                    .to(inner, {
+                        x: targetX,
+                        duration: introDuration,
+                        ease: "sine.inOut",
+                        force3D: true
+                    }, "+=0.6")
+                    .add(loopTl);
             } else {
                 gsap.set(inner, { x: 0 });
                 textsWrap.style.removeProperty("--fade-left");
