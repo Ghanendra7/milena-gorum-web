@@ -616,7 +616,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     top: 0;
     bottom: 6px;
     pointer-events: none !important;
-    transition: opacity 0.3s cubic-bezier(0.25, 1, 0.5, 1);
     z-index: 2;
 }
 
@@ -624,27 +623,14 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     left: 0;
     width: 28px;
     background: linear-gradient(to left, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.92) 78%, #ffffff 100%);
-    opacity: 0;
+    opacity: var(--fade-left, 0);
 }
 
 .project-texts-wrap.is-overflowing::after {
     right: 0;
     width: 36px;
     background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 70%, #ffffff 100%);
-    opacity: 1;
-}
-
-/* Hover Marquee: Fade in left edge as scrolling begins, keep right edge faded */
-.project-card.is-hovered .project-texts-wrap.is-overflowing::before {
-    opacity: 1;
-    transition-delay: 0.45s;
-}
-
-@media (hover: hover) and (pointer: fine) {
-    .project-card:hover .project-texts-wrap.is-overflowing::before {
-        opacity: 1;
-        transition-delay: 0.45s;
-    }
+    opacity: var(--fade-right, 1);
 }
 
 /* When zoomed out to minimum size and unhovered, hide fades */
@@ -1542,7 +1528,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     top: 0;
     bottom: 0;
     pointer-events: none !important;
-    transition: opacity 0.3s cubic-bezier(0.25, 1, 0.5, 1);
     z-index: 2;
 }
 
@@ -1551,7 +1536,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     left: 0;
     width: 28px;
     background: linear-gradient(to left, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.92) 78%, #ffffff 100%);
-    opacity: 0;
+    opacity: var(--fade-left, 0);
 }
 
 .index-client-wrap.is-overflowing::after,
@@ -1559,25 +1544,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     right: 0;
     width: 36px;
     background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 70%, #ffffff 100%);
-    opacity: 1;
-}
-
-/* Hover on Desktop or Expand on Mobile: Fade in left edge as scrolling begins, keep right edge faded */
-.index-row.is-hovered .index-client-wrap.is-overflowing::before,
-.index-row.is-hovered .index-title-wrap.is-overflowing::before,
-.index-row.is-expanded .index-client-wrap.is-overflowing::before,
-.index-row.is-expanded .index-title-wrap.is-overflowing::before {
-    opacity: 1;
-    transition-delay: 0.45s;
-}
-
-@media (hover: hover) and (pointer: fine) {
-
-    .index-row:hover .index-client-wrap.is-overflowing::before,
-    .index-row:hover .index-title-wrap.is-overflowing::before {
-        opacity: 1;
-        transition-delay: 0.45s;
-    }
+    opacity: var(--fade-right, 1);
 }
 
 .index-col-client {

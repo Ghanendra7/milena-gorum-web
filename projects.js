@@ -1668,6 +1668,20 @@
             video.currentTime = 0;
         };
 
+        const updateHeaderEdgeFades = (textsWrap, x, overflowDistance) => {
+            if (!textsWrap) return;
+            if (!overflowDistance || overflowDistance <= 1) {
+                textsWrap.style.removeProperty("--fade-left");
+                textsWrap.style.removeProperty("--fade-right");
+                return;
+            }
+            const fadeRange = Math.max(4, Math.min(18, overflowDistance * 0.5));
+            const leftOpacity = Math.min(1, Math.max(0, -x / fadeRange));
+            const rightOpacity = Math.min(1, Math.max(0, (overflowDistance + x) / fadeRange));
+            textsWrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
+            textsWrap.style.setProperty("--fade-right", rightOpacity.toFixed(3));
+        };
+
         const stopHeaderMarquee = (card) => {
             if (activeHeaderMarqueeTimeline) {
                 try { activeHeaderMarqueeTimeline.kill(); } catch (_) { }
@@ -1675,10 +1689,12 @@
             }
             const targetCard = card || activeHeaderMarqueeCard;
             if (targetCard) {
-                const inner = targetCard.querySelector(".project-texts-inner");
+                const textsWrap = targetCard.querySelector(".project-texts-wrap");
+                const inner = textsWrap ? textsWrap.querySelector(".project-texts-inner") : null;
                 if (inner) {
                     gsap.killTweensOf(inner);
                     const currentX = gsap.getProperty(inner, "x") || 0;
+                    const overflowDistance = textsWrap._marqueeOverflowDistance || 0;
                     if (Math.abs(currentX) > 0.5) {
                         gsap.to(inner, {
                             x: 0,
@@ -1686,12 +1702,21 @@
                             ease: "power2.out",
                             force3D: true,
                             overwrite: "auto",
+                            onUpdate: () => {
+                                updateHeaderEdgeFades(textsWrap, gsap.getProperty(inner, "x") || 0, overflowDistance);
+                            },
                             onComplete: () => {
                                 gsap.set(inner, { clearProps: "transform,x" });
+                                textsWrap.style.removeProperty("--fade-left");
+                                textsWrap.style.removeProperty("--fade-right");
                             }
                         });
                     } else {
                         gsap.set(inner, { clearProps: "transform,x" });
+                        if (textsWrap) {
+                            textsWrap.style.removeProperty("--fade-left");
+                            textsWrap.style.removeProperty("--fade-right");
+                        }
                     }
                 }
             }
@@ -1725,18 +1750,23 @@
             }
 
             const overflowDistance = textWidth - containerWidth;
+            textsWrap._marqueeOverflowDistance = overflowDistance;
 
             if (overflowDistance > 1) {
                 activeHeaderMarqueeCard = card;
+                updateHeaderEdgeFades(textsWrap, 0, overflowDistance);
 
                 // Subtle reading speed ~26px/sec, minimum 3.0s duration (matching Index page)
                 const duration = Math.max(3.0, overflowDistance / 26);
 
                 activeHeaderMarqueeTimeline = gsap.timeline({
-                    repeat: -1
+                    repeat: -1,
+                    onUpdate: () => {
+                        updateHeaderEdgeFades(textsWrap, gsap.getProperty(inner, "x") || 0, overflowDistance);
+                    }
                 });
 
-                // Match Index page: 0.6s initial pause (for fade to disappear gracefully),
+                // Match Index page: 0.6s initial pause,
                 // roll to -overflowDistance, pause 1.2s at end, roll back to 0, pause 1.2s at start
                 activeHeaderMarqueeTimeline
                     .to(inner, {
@@ -1753,6 +1783,8 @@
                     }, "+=1.2");
             } else {
                 gsap.set(inner, { x: 0 });
+                textsWrap.style.removeProperty("--fade-left");
+                textsWrap.style.removeProperty("--fade-right");
             }
         };
 

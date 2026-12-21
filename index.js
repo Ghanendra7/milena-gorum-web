@@ -20,6 +20,20 @@
     // ----------------------------------------------------
     // INDEX PING-PONG MARQUEE & OVERFLOW FADE ENGINE
     // ----------------------------------------------------
+    const updateIndexEdgeFades = (wrap, x, overflowDistance) => {
+        if (!wrap) return;
+        if (!overflowDistance || overflowDistance <= 1) {
+            wrap.style.removeProperty("--fade-left");
+            wrap.style.removeProperty("--fade-right");
+            return;
+        }
+        const fadeRange = Math.max(4, Math.min(18, overflowDistance * 0.5));
+        const leftOpacity = Math.min(1, Math.max(0, -x / fadeRange));
+        const rightOpacity = Math.min(1, Math.max(0, (overflowDistance + x) / fadeRange));
+        wrap.style.setProperty("--fade-left", leftOpacity.toFixed(3));
+        wrap.style.setProperty("--fade-right", rightOpacity.toFixed(3));
+    };
+
     const killIndexMarquees = () => {
         indexMarqueeTimelines.forEach((tl) => {
             try { tl.kill(); } catch (_) { }
@@ -30,6 +44,8 @@
             const wraps = indexScope.querySelectorAll(".index-client-wrap, .index-title-wrap");
             wraps.forEach((wrap) => {
                 wrap._marqueeTl = null;
+                wrap.style.removeProperty("--fade-left");
+                wrap.style.removeProperty("--fade-right");
                 const textEl = wrap._textEl || wrap.querySelector(".index-col-client, .index-col-title");
                 if (textEl && typeof gsap !== "undefined") {
                     try {
@@ -56,16 +72,22 @@
                 wrap._marqueeTl = null;
             }
             gsap.killTweensOf(textEl);
+            updateIndexEdgeFades(wrap, 0, overflowDistance);
 
             const duration = wrap._duration || Math.max(3.0, overflowDistance / 26);
 
             // Ping-pong rolling:
-            // 0.6s initial pause (while fade disappears gracefully)
+            // 0.6s initial pause
             // Roll to -overflowDistance
             // Pause 1.2s at end
             // Roll back to 0
             // Pause 1.2s at start
-            const tl = gsap.timeline({ repeat: -1 });
+            const tl = gsap.timeline({
+                repeat: -1,
+                onUpdate: () => {
+                    updateIndexEdgeFades(wrap, gsap.getProperty(textEl, "x") || 0, overflowDistance);
+                }
+            });
             tl.to(textEl, {
                 x: -overflowDistance,
                 duration: duration,
@@ -93,10 +115,13 @@
                 wrap._marqueeTl = null;
             }
             const textEl = wrap._textEl || wrap.querySelector(".index-col-client, .index-col-title");
+            const overflowDistance = wrap._overflowDistance || 0;
             if (textEl) {
                 gsap.killTweensOf(textEl);
                 if (immediate) {
                     gsap.set(textEl, { x: 0 });
+                    wrap.style.removeProperty("--fade-left");
+                    wrap.style.removeProperty("--fade-right");
                 } else {
                     const currentX = gsap.getProperty(textEl, "x") || 0;
                     if (Math.abs(currentX) > 0.5) {
@@ -105,10 +130,19 @@
                             duration: 0.35,
                             ease: "power2.out",
                             force3D: true,
-                            overwrite: true
+                            overwrite: true,
+                            onUpdate: () => {
+                                updateIndexEdgeFades(wrap, gsap.getProperty(textEl, "x") || 0, overflowDistance);
+                            },
+                            onComplete: () => {
+                                wrap.style.removeProperty("--fade-left");
+                                wrap.style.removeProperty("--fade-right");
+                            }
                         });
                     } else {
                         gsap.set(textEl, { x: 0 });
+                        wrap.style.removeProperty("--fade-left");
+                        wrap.style.removeProperty("--fade-right");
                     }
                 }
             }
