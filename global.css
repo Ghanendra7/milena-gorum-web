@@ -1671,7 +1671,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 .index-preview-stage {
     visibility: hidden;
     transition: opacity 0.25s cubic-bezier(0.25, 1, 0.5, 1), visibility 0.25s ease;
-    background-color: var(--media-bg-color, #f7f7f7);
+    background-color: transparent;
     overflow: hidden;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
