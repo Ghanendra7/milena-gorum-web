@@ -651,12 +651,13 @@
             handleSlideMedia();
         }, { signal });
 
-        // Continuous, flowing scroll-to-switch with smooth threshold accumulator
+        // Strict one-slide-per-scroll-gesture (ignores trackpad momentum/inertia)
         let wheelAccumulator = 0;
-        let wheelDecayTimer = null;
-        let lastWheelSlideTime = 0;
-        const WHEEL_THRESHOLD = 45;       // Accumulated scroll delta to trigger 1 slide
-        const MIN_WHEEL_INTERVAL = 60;     // Min ms between slides (~16 slides/sec max for fast flowing browsing)
+        let wheelGestureTimer = null;
+        let wheelGestureLocked = false;
+        let lastWheelDir = 0;
+        const WHEEL_THRESHOLD = 35;        // Accumulated delta to trigger 1 slide
+        const WHEEL_GESTURE_IDLE_MS = 140; // Idle gap required before the next gesture can trigger
 
         const galleryTarget = gallerySection || mainStage;
         galleryTarget.addEventListener("wheel", (e) => {
@@ -672,35 +673,41 @@
             if (e.deltaMode === 1) delta *= 32;
             else if (e.deltaMode === 2) delta *= window.innerHeight;
 
-            if (Math.abs(delta) < 2) return;
+            if (Math.abs(delta) < 1) return;
 
             e.preventDefault();
 
-            // Reset accumulator if user reverses scroll direction
-            if ((wheelAccumulator > 0 && delta < 0) || (wheelAccumulator < 0 && delta > 0)) {
+            const dir = Math.sign(delta);
+
+            // Keep the gesture alive through the entire inertia tail
+            clearTimeout(wheelGestureTimer);
+            wheelGestureTimer = setTimeout(() => {
+                wheelGestureLocked = false;
+                wheelAccumulator = 0;
+                lastWheelDir = 0;
+            }, WHEEL_GESTURE_IDLE_MS);
+
+            // Allow an immediate new trigger if the user reverses scroll direction
+            if (lastWheelDir !== 0 && dir !== lastWheelDir) {
+                wheelGestureLocked = false;
                 wheelAccumulator = 0;
             }
+            lastWheelDir = dir;
+
+            if (wheelGestureLocked) return;
 
             wheelAccumulator += delta;
-
-            clearTimeout(wheelDecayTimer);
-            wheelDecayTimer = setTimeout(() => {
-                wheelAccumulator = 0;
-            }, 160);
-
-            const now = performance.now();
-            if (now - lastWheelSlideTime < MIN_WHEEL_INTERVAL) return;
 
             if (wheelAccumulator >= WHEEL_THRESHOLD) {
                 mainSwiperInstance.slideNext(0);
                 handleSlideMedia();
                 wheelAccumulator = 0;
-                lastWheelSlideTime = now;
+                wheelGestureLocked = true;
             } else if (wheelAccumulator <= -WHEEL_THRESHOLD) {
                 mainSwiperInstance.slidePrev(0);
                 handleSlideMedia();
                 wheelAccumulator = 0;
-                lastWheelSlideTime = now;
+                wheelGestureLocked = true;
             }
         }, { signal, passive: false });
 
