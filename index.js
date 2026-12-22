@@ -1267,6 +1267,7 @@
                 selectMobileMedia(row, mediaItems[0], {
                     onReady: () => animateDrawerOpen(row),
                 });
+                preloadRowMedia(row);
             } else {
                 animateDrawerOpen(row);
             }
@@ -1417,7 +1418,7 @@
             if (!fullMedia || !fullMedia.length) return;
             buildMediaButtons(row, fullMedia, signal);
 
-            // If this row is currently hovered on desktop, refresh overflow height & active item
+            // If this row is currently hovered on desktop, refresh overflow height & preload remaining media
             if (row.classList.contains("is-hovered")) {
                 const desktopMediaContainer = row.querySelector(".index-media-desktop");
                 if (desktopMediaContainer) {
@@ -1428,13 +1429,15 @@
                         desktopMediaContainer.style.removeProperty("--media-overflow-height");
                     }
                 }
+                preloadRowMedia(row);
             }
 
-            // If this row is currently the active expanded mobile row, re-sync active preview
+            // If this row is currently the active expanded mobile row, re-sync active preview & preload remaining media
             if (activeMobileRow === row) {
                 const activeBtn = row.querySelector(".index-media-mobile .index-media-item.is-active");
                 const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
                 selectMobileMedia(row, fullMedia[aIdx] || fullMedia[0]);
+                preloadRowMedia(row);
             }
         };
 
@@ -1597,6 +1600,7 @@
                     });
 
                     showDesktopPreview(currentMedia[safeIdx], slug);
+                    preloadRowMedia(row);
                 }
             };
 
@@ -1843,30 +1847,66 @@
         fetchRemainingIndexPages();
 
         // ----------------------------------------------------
-        // MOBILE IDLE PRELOAD: FIRST (-01) IMAGE OF EACH ROW
-        // Uses right-sized srcset + low concurrency so it stays light
+        // ROW-SCOPED & IDLE FIRST-IMAGE PRELOADERS
+        // - Preloads -01 image of each row on idle (desktop: 460px, mobile: 154px/219px)
+        // - Preloads 02, 03... only for the row currently hovered or expanded
         // ----------------------------------------------------
-        const scheduleMobileFirstImagePreload = () => {
-            if (!isMobileLayout() || signal.aborted) return;
+        const preloadRowMedia = (row) => {
+            if (!row || signal.aborted) return;
+            if (navigator.connection && navigator.connection.saveData) return;
+            const items = row._mediaItems || [];
+            if (items.length <= 1) return;
+
+            const isMob = isMobileLayout();
+            const queue = items.slice(1).filter(Boolean);
+            let active = 0;
+            const MAX_ROW_CONCURRENCY = 2;
+
+            const pump = () => {
+                if (signal.aborted) return;
+                while (active < MAX_ROW_CONCURRENCY && queue.length > 0) {
+                    const media = queue.shift();
+                    const spec = buildImageSpec(media, isMob);
+                    if (!spec || decodedImageCache.has(spec.key) || inFlightDecodes.has(spec.key)) continue;
+                    active++;
+                    preloadAndDecodeImage(spec)
+                        .then((entry) => {
+                            if (entry) {
+                                if (!media.natW && entry.natW) media.natW = entry.natW;
+                                if (!media.natH && entry.natH) media.natH = entry.natH;
+                            }
+                        })
+                        .finally(() => {
+                            active = Math.max(0, active - 1);
+                            pump();
+                        });
+                }
+            };
+            pump();
+        };
+
+        const scheduleFirstImagePreload = () => {
+            if (signal.aborted) return;
             if (navigator.connection && navigator.connection.saveData) return;
             if (mobilePreloadTimer || mobilePreloadIdleId !== null) return;
 
             const runPreload = () => {
                 mobilePreloadTimer = null;
                 mobilePreloadIdleId = null;
-                if (signal.aborted || !isMobileLayout() || window.__mgIsTransitioning) return;
+                if (signal.aborted || window.__mgIsTransitioning) return;
 
+                const isMob = isMobileLayout();
                 const queue = rows
                     .map((r) => (r._mediaItems && r._mediaItems[0]) || null)
                     .filter(Boolean);
                 let active = 0;
                 let doneCount = 0;
-                let startedHydration = false;
+                let startedHydration = !isMob;
                 const MAX_CONCURRENCY = 3;
                 const HYDRATE_AFTER_FIRST_N = Math.min(15, queue.length);
 
                 const kickOffBackgroundHydration = () => {
-                    if (startedHydration || signal.aborted || !isMobileLayout()) return;
+                    if (startedHydration || signal.aborted || !isMob) return;
                     startedHydration = true;
                     rows.forEach((r, idx) => {
                         if (r._isHydrated || r._isHydrating) return;
@@ -1879,13 +1919,13 @@
                 };
 
                 const pump = () => {
-                    if (signal.aborted || !isMobileLayout()) return;
+                    if (signal.aborted) return;
                     if (!startedHydration && (doneCount >= HYDRATE_AFTER_FIRST_N || (queue.length === 0 && active === 0))) {
                         kickOffBackgroundHydration();
                     }
                     while (active < MAX_CONCURRENCY && queue.length > 0) {
                         const media = queue.shift();
-                        const spec = buildImageSpec(media, true);
+                        const spec = buildImageSpec(media, isMob);
                         if (!spec || decodedImageCache.has(spec.key)) {
                             doneCount++;
                             continue;
@@ -1913,7 +1953,7 @@
 
             mobilePreloadTimer = setTimeout(() => {
                 mobilePreloadTimer = null;
-                if (signal.aborted || !isMobileLayout()) return;
+                if (signal.aborted) return;
                 if (typeof window.requestIdleCallback === "function") {
                     mobilePreloadIdleId = window.requestIdleCallback(runPreload, { timeout: 1000 });
                 } else {
@@ -1922,8 +1962,8 @@
             }, 100);
         };
 
-        if (isMobileLayout() && !window.__mgIsTransitioning) {
-            scheduleMobileFirstImagePreload();
+        if (!window.__mgIsTransitioning) {
+            scheduleFirstImagePreload();
         }
 
         // Window resize handler: collapse mobile drawer if transitioning to desktop, or clean desktop hover if transitioning to mobile
@@ -1957,8 +1997,8 @@
         // Transition completion: ensure active mobile media preview or hovered desktop row is fully activated
         window.addEventListener("mg-transition-complete", (e) => {
             if (e.detail?.namespace === "index" || !e.detail?.namespace) {
+                scheduleFirstImagePreload();
                 if (isMobileLayout()) {
-                    scheduleMobileFirstImagePreload();
                     if (activeMobileRow) {
                         const currentMedia = activeMobileRow._mediaItems || [];
                         const activeBtn = activeMobileRow.querySelector(".index-media-mobile .index-media-item.is-active");
@@ -1994,6 +2034,7 @@
                                 b.classList.toggle("is-active", idx === 0);
                             });
                             showDesktopPreview(currentMedia[0], slug);
+                            preloadRowMedia(hoveredRow);
                         }
                     }
                 }
