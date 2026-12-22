@@ -207,6 +207,7 @@
             }
 
             videoEl.addEventListener("error", () => {
+                if (signal.aborted || !videoEl.getAttribute("src")) return;
                 attemptIndex += 1;
                 if (attemptIndex < fallbackUrls.length) {
                     const shouldAutoplay = !videoEl.paused || videoEl.closest(".swiper-slide-active");
@@ -214,7 +215,7 @@
                     videoEl.load();
                     if (shouldAutoplay) videoEl.play().catch(() => { });
                 }
-            });
+            }, { signal });
 
             videoEl.preload = "metadata";
             videoEl.src = fallbackUrls[0];

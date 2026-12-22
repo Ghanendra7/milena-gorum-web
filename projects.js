@@ -15,6 +15,7 @@
     let projectsPreloadTimer = null;
     let projectsOverflowTimer = null;
     let aspectPersistTimer = null;
+    const projectsPaginationCommitTimers = new Set();
     let mobileMainSwiper = null;
     let activeHeaderMarqueeTimeline = null;
     let activeHeaderMarqueeCard = null;
@@ -311,6 +312,7 @@
             if (!video._hasPreviewErrorHandler) {
                 video._hasPreviewErrorHandler = true;
                 video.addEventListener("error", () => {
+                    if (signal.aborted) return;
                     const currentSrc = video.getAttribute("src") || "";
                     if (!currentSrc) return;
                     const curIdx = FALLBACK_PREVIEW_FILES.findIndex((file) => currentSrc.includes(file));
@@ -324,6 +326,30 @@
                     if (card) card._previewSrc = nextUrl;
                     if (video.getAttribute("data-preview-src")) {
                         video.setAttribute("data-preview-src", nextUrl);
+                    }
+                    const shouldResumeNow = video.classList.contains("mobile-main-video")
+                        ? Boolean(
+                            mobileMainSwiper &&
+                            mobileMainSwiper.slides &&
+                            mobileMainSwiper.slides[mobileMainSwiper.activeIndex] === video.closest(".swiper-slide") &&
+                            !isThumbTouching &&
+                            !isThumbCoasting &&
+                            !window.__mgIsTransitioning &&
+                            !window.__mgEnteringFromHome
+                        )
+                        : Boolean(
+                            desktopVideoPool.some((p) => p && p.video === video) &&
+                            !window.__mgIsTransitioning &&
+                            !window.__mgEnteringFromHome &&
+                            (shouldAutoplayGalleryVideos ? !isDesktopVideoSyncBlocked() : Boolean(card && card.classList.contains("is-hovered")))
+                        );
+                    if (!shouldResumeNow) {
+                        const dIdx = desktopVideoPool.findIndex((p) => p && p.video === video);
+                        if (dIdx !== -1) desktopVideoPool.splice(dIdx, 1);
+                        const mIdx = mobileWarmVideoPool.findIndex((p) => p && p.video === video);
+                        if (mIdx !== -1) mobileWarmVideoPool.splice(mIdx, 1);
+                        reclaimVideoElement(video, card || video.closest(".swiper-slide"));
+                        return;
                     }
                     video.setAttribute("src", nextUrl);
                     video.load();
@@ -3750,17 +3776,26 @@
 
                         if (isTransitioning) {
                             let committed = false;
+                            let commitTimer = null;
                             const doCommit = () => {
-                                if (committed) return;
+                                if (commitTimer) {
+                                    clearTimeout(commitTimer);
+                                    projectsPaginationCommitTimers.delete(commitTimer);
+                                    commitTimer = null;
+                                }
+                                if (committed || signal.aborted) return;
                                 committed = true;
                                 commitPagination();
                             };
                             window.addEventListener("mg-transition-complete", doCommit, { once: true, signal });
-                            setTimeout(() => {
-                                if (!committed && !window.__mgIsTransitioning) {
+                            commitTimer = setTimeout(() => {
+                                projectsPaginationCommitTimers.delete(commitTimer);
+                                commitTimer = null;
+                                if (!committed && !signal.aborted && !window.__mgIsTransitioning) {
                                     doCommit();
                                 }
                             }, 3200);
+                            projectsPaginationCommitTimers.add(commitTimer);
                         } else {
                             commitPagination();
                         }
@@ -4043,6 +4078,8 @@
             clearTimeout(aspectPersistTimer);
             aspectPersistTimer = null;
         }
+        projectsPaginationCommitTimers.forEach((timerId) => clearTimeout(timerId));
+        projectsPaginationCommitTimers.clear();
     }
 
     window.initProjects = initProjects;
