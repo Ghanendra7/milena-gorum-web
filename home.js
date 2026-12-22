@@ -12,6 +12,10 @@
   let fadeTimer = null;
   let curtainSafetyTimer = null;
   let homeMarqueeDelayTimer = null;
+  let homeProjectsPreloadTimer = null;
+  let homeProjectsPreloadIdleId = null;
+  let hasPreloadedProjects = false;
+  const preloadedProjectImgs = [];
   let homeActiveVideoPool = [];
 
   function initHome(container) {
@@ -113,6 +117,121 @@
       }, MARQUEE_START_DELAY);
     }
 
+    function scheduleProjectsPreload() {
+      if (hasPreloadedProjects || signal.aborted) return;
+      if (navigator.connection && navigator.connection.saveData) return;
+      if (homeProjectsPreloadTimer || homeProjectsPreloadIdleId !== null) return;
+
+      const runPreload = async () => {
+        homeProjectsPreloadTimer = null;
+        homeProjectsPreloadIdleId = null;
+        if (hasPreloadedProjects || signal.aborted || window.__mgIsTransitioning) return;
+
+        // Resolve /projects URL from the page nav if available
+        let projectsUrl = "/projects";
+        const navLinks = scope.querySelectorAll(".home-nav-links a[href], .navbar-home a[href]");
+        for (let i = 0; i < navLinks.length; i++) {
+          const href = navLinks[i].getAttribute("href") || "";
+          try {
+            const parsed = new URL(href, window.location.origin);
+            if (parsed.origin === window.location.origin && parsed.pathname.replace(/\/+$/, "").endsWith("/projects")) {
+              projectsUrl = parsed.pathname + parsed.search;
+              break;
+            }
+          } catch (_) { }
+        }
+
+        try {
+          hasPreloadedProjects = true;
+          const fetchOpts = { signal };
+          try {
+            if ("priority" in Request.prototype) fetchOpts.priority = "low";
+          } catch (_) { }
+          const resp = await fetch(projectsUrl, fetchOpts);
+          if (!resp.ok || signal.aborted) {
+            hasPreloadedProjects = false;
+            return;
+          }
+          const html = await resp.text();
+          if (signal.aborted) {
+            hasPreloadedProjects = false;
+            return;
+          }
+
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const candidates = Array.from(
+            doc.querySelectorAll(".projects-track > .project-card, .projects-track > .w-dyn-item, .project-card")
+          );
+          const seenKeys = new Set();
+          const ordered = [];
+
+          for (let i = 0; i < candidates.length; i++) {
+            const el = candidates[i];
+            if (el.getAttribute("aria-hidden") === "true") continue;
+            const imgEl = el.querySelector(".project-img") || el.querySelector("img");
+            if (!imgEl) continue;
+
+            const linkHref = (el.querySelector(".project-link")?.getAttribute("href") || "").toLowerCase().trim();
+            const slug = linkHref.split("/").filter(Boolean).pop() || "";
+            const numText = el.querySelector(".project-number-text, .project-num, .project-number")?.textContent?.trim() || "";
+            const seq = parseInt(numText, 10);
+            const key = slug || `${linkHref}|${numText}|${i}`;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+
+            ordered.push({
+              imgEl,
+              seq: !isNaN(seq) && seq > 0 ? seq : 999999,
+              order: i
+            });
+          }
+
+          ordered.sort((a, b) => (a.seq - b.seq) || (a.order - b.order));
+          const isDesktopView = window.innerWidth > 1024;
+          const maxPreload = isDesktopView ? 6 : 3;
+          const desktopMaxCardW = Math.max(420, Math.round(window.innerHeight * 0.75 * 1.45));
+          const desktopSizes = `(max-width: 1024px) 100vw, ${desktopMaxCardW}px`;
+
+          preloadedProjectImgs.length = 0;
+          const targets = ordered.slice(0, maxPreload);
+          for (let i = 0; i < targets.length; i++) {
+            const { imgEl } = targets[i];
+            const srcAttr = imgEl.getAttribute("src") || "";
+            const srcsetAttr = imgEl.getAttribute("srcset") || "";
+            if (!srcAttr && !srcsetAttr) continue;
+
+            const pre = new Image();
+            pre.decoding = "async";
+            if (isDesktopView && srcsetAttr) {
+              pre.sizes = desktopSizes;
+            }
+            // Set srcset before src so the browser fetches only the matching candidate once
+            if (srcsetAttr) pre.srcset = srcsetAttr;
+            if (srcAttr) pre.src = srcAttr;
+            if (typeof pre.decode === "function") {
+              pre.decode().catch(() => { });
+            }
+            preloadedProjectImgs.push(pre);
+          }
+        } catch (_) {
+          if (!signal.aborted) {
+            hasPreloadedProjects = false;
+          }
+        }
+      };
+
+      // Give Home's own curtain/images breathing room first
+      homeProjectsPreloadTimer = setTimeout(() => {
+        homeProjectsPreloadTimer = null;
+        if (signal.aborted || hasPreloadedProjects) return;
+        if (typeof window.requestIdleCallback === "function") {
+          homeProjectsPreloadIdleId = window.requestIdleCallback(runPreload, { timeout: 2500 });
+        } else {
+          runPreload();
+        }
+      }, 600);
+    }
+
     let isDragging = false;
     let dragDistance = 0;
     let curtainRevealed = !curtain || curtain.classList.contains("is-revealed");
@@ -121,6 +240,7 @@
         scope.classList.add("is-marquee-active");
       }
       startMarqueeDelay();
+      scheduleProjectsPreload();
     }
     const startTime = performance.now();
 
@@ -158,6 +278,7 @@
         scope.classList.add("is-marquee-active");
       }
       startMarqueeDelay();
+      scheduleProjectsPreload();
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           measureGeometry();
@@ -1133,6 +1254,14 @@
     if (homeMarqueeDelayTimer) {
       clearTimeout(homeMarqueeDelayTimer);
       homeMarqueeDelayTimer = null;
+    }
+    if (homeProjectsPreloadTimer) {
+      clearTimeout(homeProjectsPreloadTimer);
+      homeProjectsPreloadTimer = null;
+    }
+    if (homeProjectsPreloadIdleId !== null && typeof window.cancelIdleCallback === "function") {
+      window.cancelIdleCallback(homeProjectsPreloadIdleId);
+      homeProjectsPreloadIdleId = null;
     }
     homeActiveVideoPool.forEach((item) => {
       if (item.video) {
