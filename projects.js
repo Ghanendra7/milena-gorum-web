@@ -17,6 +17,7 @@
     let projectsWheelIdleTimer = null;
     let projectsThumbAspectTimer = null;
     let projectsRevealSafetyTimer = null;
+    let projectsMobileMainSyncTimer = null;
     let aspectPersistTimer = null;
     const projectsPaginationCommitTimers = new Set();
     let mobileMainSwiper = null;
@@ -277,7 +278,7 @@
         const BUNNY_STREAM_BASE = "https://vz-ada4eb16-135.b-cdn.net";
         const PREVIEW_FILENAME = "preview_hq.mp4";
         const FALLBACK_PREVIEW_FILES = [PREVIEW_FILENAME, "play_480p.mp4", "play_360p.mp4"];
-        const MAX_ACTIVE_DECODERS = 4;
+        const MAX_ACTIVE_DECODERS = 3;
         const MAX_MOBILE_WARM_VIDEOS = 3;
         const prefersReducedMotion = Boolean(
             window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -924,7 +925,7 @@
 
         const checkMountedCardOverflow = (cards) => {
             const isMinSize = Boolean(section && section.classList.contains("is-min-size"));
-            const checkKey = `${currentVh}_${isMinSize ? 1 : 0}`;
+            const checkKey = `${currentVh}_${Math.round(window.innerHeight || 0)}_${isMinSize ? 1 : 0}`;
             const reads = [];
             for (let i = 0; i < cards.length; i++) {
                 const card = cards[i];
@@ -979,7 +980,7 @@
         const syncMountedWindow = (force = false, skipOverflowCheck = false) => {
             if (isMobileLayout() || !trackCards.length || cachedCardMetrics.length !== trackCards.length) return;
             const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
-            const hyst = Math.max(400, viewportW * 0.55);
+            const hyst = Math.max(500, viewportW * 0.65);
 
             if (
                 !force &&
@@ -995,14 +996,14 @@
                 !force &&
                 isWheelCoasting &&
                 mountedStart !== -1 &&
-                Math.abs(targetPos - scrollPos) < 220 &&
+                Math.abs(targetPos - scrollPos) < 260 &&
                 (mountedStart === 0 || scrollPos - mountedMinLeft >= 320) &&
                 (mountedEnd === trackCards.length - 1 || mountedMaxRight - (scrollPos + viewportW) >= 320)
             ) {
                 return;
             }
 
-            const buffer = Math.max(1200, viewportW * 1.75);
+            const buffer = Math.max(1400, viewportW * 2.0);
             const [winStart, winEnd] = findMetricRange(scrollPos - buffer, scrollPos + viewportW + buffer);
             if (winStart === -1) return;
 
@@ -1065,11 +1066,11 @@
                     const card = trackCards[i];
                     const m = cachedCardMetrics[i];
                     if (!card || !m) return;
-                    const leftStr = `${(m.left - trackOriginX).toFixed(2)}px`;
+                    const transformStr = `translate3d(${(m.left - trackOriginX).toFixed(2)}px, 0, 0)`;
                     const widthStr = `${m.width.toFixed(2)}px`;
-                    if (card._appliedLeft !== leftStr) {
-                        card._appliedLeft = leftStr;
-                        card.style.left = leftStr;
+                    if (card._appliedLeft !== transformStr) {
+                        card._appliedLeft = transformStr;
+                        card.style.transform = transformStr;
                     }
                     if (card._appliedWidth !== widthStr) {
                         card._appliedWidth = widthStr;
@@ -1138,11 +1139,11 @@
                 const m = cachedCardMetrics[i];
                 if (!card || !m) continue;
                 const relLeft = m.left - trackOriginX;
-                const leftStr = `${relLeft.toFixed(2)}px`;
+                const transformStr = `translate3d(${relLeft.toFixed(2)}px, 0, 0)`;
                 const widthStr = `${m.width.toFixed(2)}px`;
-                if (card._appliedLeft !== leftStr) {
-                    card._appliedLeft = leftStr;
-                    card.style.left = leftStr;
+                if (card._appliedLeft !== transformStr) {
+                    card._appliedLeft = transformStr;
+                    card.style.transform = transformStr;
                 }
                 if (card._appliedWidth !== widthStr) {
                     card._appliedWidth = widthStr;
@@ -1181,6 +1182,7 @@
 
         const syncTrackTransform = () => {
             syncMountedWindow(false, false);
+            track._currentScrollPos = scrollPos;
             track.style.transform = `translate3d(${(trackOriginX - scrollPos).toFixed(2)}px, 0, 0)`;
             renderedTrackPos = scrollPos;
         };
@@ -1773,14 +1775,27 @@
             activeHeaderMarqueeCard = null;
         };
 
-        const startHeaderMarquee = (card) => {
+        const startHeaderMarquee = (card, forceRecalc = false) => {
             if (!card) return;
             const textsWrap = card.querySelector(".project-texts-wrap");
             const inner = textsWrap ? textsWrap.querySelector(".project-texts-inner") : null;
             if (!textsWrap || !inner) return;
 
-            if (activeHeaderMarqueeCard === card && activeHeaderMarqueeTimeline) {
+            if (!forceRecalc && activeHeaderMarqueeCard === card && activeHeaderMarqueeTimeline) {
                 return;
+            }
+
+            if (forceRecalc && activeHeaderMarqueeCard === card && activeHeaderMarqueeTimeline) {
+                const containerW = textsWrap.clientWidth;
+                const isMin = Boolean(section && section.classList.contains("is-min-size"));
+                const clientEl = inner.querySelector(".project-client");
+                const txtW = isMin && clientEl
+                    ? Math.ceil(clientEl.scrollWidth || clientEl.getBoundingClientRect().width)
+                    : Math.ceil(inner.scrollWidth || inner.getBoundingClientRect().width);
+                const nextOverflow = txtW - containerW;
+                if (Math.abs(nextOverflow - (card._lastMarqueeOverflow ?? -9999)) <= 2) {
+                    return;
+                }
             }
 
             stopHeaderMarquee();
@@ -1800,6 +1815,7 @@
             }
 
             const overflowDistance = textWidth - containerWidth;
+            card._lastMarqueeOverflow = overflowDistance;
 
             if (overflowDistance > 1) {
                 activeHeaderMarqueeCard = card;
@@ -1872,7 +1888,7 @@
                 measureDesktopMetrics({ preserveAnchor: true });
                 checkHeaderCollisions();
                 if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
-                    startHeaderMarquee(trackCards[hoveredCardIndex]);
+                    startHeaderMarquee(trackCards[hoveredCardIndex], true);
                 }
             });
         };
@@ -2113,8 +2129,14 @@
                 return trackCards.indexOf(card);
             };
 
+            const canHover = () => {
+                if (lastPointerType === "touch") return false;
+                if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return false;
+                return true;
+            };
+
             card.addEventListener("mouseenter", () => {
-                if (isTrackCoastingOrMoving()) return;
+                if (!canHover() || isTrackCoastingOrMoving()) return;
                 hoveredCardIndex = getLiveCardIdx();
                 track.classList.add("is-hovering-card");
                 card.classList.add("is-hovered");
@@ -2168,7 +2190,7 @@
                     const num = card.querySelector(".project-number-text, .project-num, .project-number")?.textContent?.trim() || "";
                     const liveIdx = getLiveCardIdx();
                     const metric = liveIdx !== -1 ? cachedCardMetrics[liveIdx] : null;
-                    const screenX = metric ? (metric.left - scrollPos) : (card.offsetLeft - scrollPos);
+                    const screenX = metric ? (metric.left - scrollPos) : card.getBoundingClientRect().left;
                     try {
                         sessionStorage.setItem("mg_restore_project_url", href);
                         if (slug) sessionStorage.setItem("mg_restore_project_slug", slug);
@@ -2312,7 +2334,25 @@
             });
         };
 
+        let lastPointerType = "mouse";
+        let isTouchDrag = false;
+        let dragVelocity = 0;
+        let lastDragTime = 0;
+        const TOUCH_DRAG_LERP = 0.35;
+        const TOUCH_MOMENTUM_MS = 280;
+        const MAX_TOUCH_MOMENTUM = 1400;
+
+        window.addEventListener("pointerdown", (e) => {
+            if (e && e.pointerType) lastPointerType = e.pointerType;
+        }, { passive: true, capture: true, signal });
+
+        window.addEventListener("pointermove", (e) => {
+            if (e && e.pointerType === "mouse") lastPointerType = "mouse";
+        }, { passive: true, capture: true, signal });
+
         trackWrapper.addEventListener("mouseenter", () => {
+            if (lastPointerType === "touch") return;
+            if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return;
             isTrackHovered = true;
         }, { signal });
 
@@ -2360,7 +2400,13 @@
                 else if (e.deltaMode === 2) delta *= window.innerHeight;
                 if (Math.abs(delta) < 0.2) return;
 
-                const clampedDelta = Math.sign(delta) * Math.min(Math.abs(delta), 140);
+                const clampedDelta = Math.sign(delta) * Math.min(Math.abs(delta), 240);
+
+                // Pull queued target back slightly on crisp direction reversal so track responds immediately
+                const queued = rawTargetPos - targetPos;
+                if (Math.abs(queued) > 10 && Math.sign(clampedDelta) !== Math.sign(queued)) {
+                    rawTargetPos = targetPos + queued * 0.25;
+                }
 
                 if (!isWheelActive) {
                     isWheelActive = true;
@@ -2421,6 +2467,9 @@
                 }
             }
             isDragging = true;
+            isTouchDrag = e.pointerType === "touch" || e.pointerType === "pen";
+            dragVelocity = 0;
+            lastDragTime = performance.now();
             isWheelActive = false;
             isWheelCoasting = false;
             track.classList.remove("is-wheel-scrolling");
@@ -2448,13 +2497,24 @@
 
         window.addEventListener("pointermove", (e) => {
             if (!isDragging) return;
+            const now = performance.now();
+            const dt = Math.max(4, now - lastDragTime);
             const dx = e.clientX - lastPointerX;
             lastPointerX = e.clientX;
+            lastDragTime = now;
             dragMovedDist = Math.abs(e.clientX - startPointerX);
+
+            if (dragMovedDist > 6 && !track.classList.contains("is-wheel-scrolling")) {
+                track.classList.add("is-wheel-scrolling");
+            }
 
             if (!isDesktopInfinite && maxBoundedScroll <= minBoundedScroll) return;
 
-            rawTargetPos -= dx * 1.35;
+            const deltaX = -dx * (isTouchDrag ? 1.0 : 1.35);
+            const instantVel = deltaX / dt;
+            dragVelocity = dragVelocity * 0.4 + instantVel * 0.6;
+
+            rawTargetPos += deltaX;
             targetPos = rawTargetPos;
 
             if (!isDesktopInfinite) {
@@ -2465,12 +2525,30 @@
 
         const stopDragging = () => {
             if (!isDragging) return;
+            const wasTouch = isTouchDrag;
+            const timeSinceMove = performance.now() - lastDragTime;
+            const releaseVel = timeSinceMove > 80 ? 0 : dragVelocity;
             isDragging = false;
+            isTouchDrag = false;
+            dragVelocity = 0;
             trackWrapper.classList.remove("is-dragging");
-            if (Math.abs(targetPos - scrollPos) > 1) {
+
+            if (wasTouch && Math.abs(releaseVel) > 0.08) {
+                const projection = Math.max(
+                    -MAX_TOUCH_MOMENTUM,
+                    Math.min(MAX_TOUCH_MOMENTUM, releaseVel * TOUCH_MOMENTUM_MS)
+                );
+                rawTargetPos += projection;
+                if (!isDesktopInfinite) {
+                    rawTargetPos = Math.max(minBoundedScroll, Math.min(maxBoundedScroll, rawTargetPos));
+                }
+                isWheelCoasting = true;
+                track.classList.add("is-wheel-scrolling");
+            } else if (Math.abs(targetPos - scrollPos) > 1) {
                 isWheelCoasting = true;
                 track.classList.add("is-wheel-scrolling");
             } else {
+                track.classList.remove("is-wheel-scrolling");
                 scheduleDesktopVideoSync(40);
             }
         };
@@ -2501,6 +2579,7 @@
                 if (holdDirection !== 0 && now - holdStartTime >= 300) {
                     isHolding = true;
                     isZoomAnimating = false;
+                    track.classList.add("is-zooming");
                     targetVh = Math.max(
                         MIN_VH,
                         Math.min(MAX_VH, targetVh * (1 + holdDirection * HOLD_SPEED_RATE * dtScale))
@@ -2511,6 +2590,7 @@
                     checkHeaderCollisions();
                 }
                 else if (isZoomAnimating) {
+                    track.classList.add("is-zooming");
                     const elapsed = now - zoomStartTime;
                     const progress = Math.min(1, elapsed / ZOOM_DURATION);
                     const eased = ZOOM_EASING(progress);
@@ -2522,15 +2602,18 @@
 
                     if (progress >= 1) {
                         isZoomAnimating = false;
+                        track.classList.remove("is-zooming");
                         currentVh = targetVh;
                         updateZoomUI(currentVh);
                         measureDesktopMetrics({ preserveAnchor: true });
                         checkHeaderCollisions();
                         if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
-                            startHeaderMarquee(trackCards[hoveredCardIndex]);
+                            startHeaderMarquee(trackCards[hoveredCardIndex], true);
                         }
                         scheduleDesktopVideoSync(40);
                     }
+                } else if (track.classList.contains("is-zooming")) {
+                    track.classList.remove("is-zooming");
                 }
 
                 if (isDesktopInfinite) {
@@ -2561,7 +2644,8 @@
 
                     if (isDragging) {
                         targetPos = rawTargetPos;
-                        const dragAlpha = 1 - Math.pow(1 - DRAG_LERP_FACTOR, dtScale);
+                        const activeDragLerp = isTouchDrag ? TOUCH_DRAG_LERP : DRAG_LERP_FACTOR;
+                        const dragAlpha = 1 - Math.pow(1 - activeDragLerp, dtScale);
                         scrollPos += (targetPos - scrollPos) * dragAlpha;
                     } else if (isWheelActive) {
                         const stage1Alpha = 1 - Math.pow(1 - WHEEL_SMOOTH_STAGE1, dtScale);
@@ -2599,9 +2683,10 @@
                             didWrap = true;
                         }
                         if (didWrap && isGalleryRevealed) {
-                            syncMountedWindow(true, false);
+                            syncMountedWindow(true, true);
+                            scheduleOverflowCheck();
                             lastVideoSyncScrollPos = scrollPos;
-                            scheduleDesktopVideoSync(0);
+                            scheduleDesktopVideoSync(60);
                         }
                     }
                 } else {
@@ -2676,6 +2761,8 @@
         let thumbScrollPos = 0;
         let thumbTargetPos = 0;
         let thumbVelocity = 0;
+        let renderedThumbPos = null;
+        let mobileLastFrameTime = performance.now();
 
         let isMobileInfinite = true;
         let isThumbTouching = false;
@@ -2869,6 +2956,23 @@
             return Math.max(minPos, Math.min(maxPos, pos));
         };
 
+        const syncMobileMainToProject = (projIdx) => {
+            if (!mobileMainSwiper || mobileMainSwiper.destroyed) return;
+            if (isMobileInfinite) {
+                let targetReal = projIdx;
+                for (let i = 0; i < mobileMainSwiper.slides.length; i++) {
+                    const s = mobileMainSwiper.slides[i];
+                    if (parseInt(s.getAttribute("data-project-idx") || "-1", 10) === projIdx) {
+                        targetReal = parseInt(s.getAttribute("data-swiper-slide-index") ?? i, 10);
+                        break;
+                    }
+                }
+                mobileMainSwiper.slideToLoop(targetReal, 0, false);
+            } else {
+                mobileMainSwiper.slideTo(projIdx, 0, false);
+            }
+        };
+
         const setActiveThumbByIdx = (cloneIdx, switchMainInstantly) => {
             if (cloneIdx < 0 || cloneIdx >= mobileThumbItems.length) return;
             const thumbEl = mobileThumbItems[cloneIdx];
@@ -2887,20 +2991,28 @@
                 updateMobileMeta(projIdx);
 
                 if (switchMainInstantly && mobileMainSwiper) {
-                    if (isMobileInfinite) {
-                        let targetReal = projIdx;
-                        for (let i = 0; i < mobileMainSwiper.slides.length; i++) {
-                            const s = mobileMainSwiper.slides[i];
-                            if (parseInt(s.getAttribute("data-project-idx") || "-1", 10) === projIdx) {
-                                targetReal = parseInt(s.getAttribute("data-swiper-slide-index") ?? i, 10);
-                                break;
-                            }
+                    const isFastScrub = (isThumbTouching || isThumbCoasting) && Math.abs(thumbVelocity) > 10;
+                    if (isFastScrub) {
+                        if (!projectsMobileMainSyncTimer) {
+                            projectsMobileMainSyncTimer = setTimeout(() => {
+                                projectsMobileMainSyncTimer = null;
+                                if (signal.aborted) return;
+                                syncMobileMainToProject(activeMobileProjectIdx);
+                                if (!isThumbTouching && !isThumbCoasting) {
+                                    syncMobileVideos();
+                                }
+                            }, 45);
                         }
-                        mobileMainSwiper.slideToLoop(targetReal, 0, false);
                     } else {
-                        mobileMainSwiper.slideTo(projIdx, 0, false);
+                        if (projectsMobileMainSyncTimer) {
+                            clearTimeout(projectsMobileMainSyncTimer);
+                            projectsMobileMainSyncTimer = null;
+                        }
+                        syncMobileMainToProject(projIdx);
+                        if (!isThumbTouching && !isThumbCoasting) {
+                            syncMobileVideos();
+                        }
                     }
-                    syncMobileVideos();
                 }
             }
         };
@@ -2961,7 +3073,8 @@
                 if (immediate) {
                     thumbScrollPos = thumbTargetPos;
                     if (mobileThumbTrack) {
-                        mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                        renderedThumbPos = thumbScrollPos;
+                        mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
                     }
                 }
             }
@@ -2974,10 +3087,16 @@
                 clearTimeout(projectsThumbAspectTimer);
                 projectsThumbAspectTimer = null;
             }
+            if (projectsMobileMainSyncTimer) {
+                clearTimeout(projectsMobileMainSyncTimer);
+                projectsMobileMainSyncTimer = null;
+            }
             reclaimMobileVideos();
             isThumbTouching = false;
             isThumbCoasting = false;
             thumbVelocity = 0;
+            renderedThumbPos = null;
+            mobileThumbEl.classList.remove("is-scrubbing");
 
             mobileFilteredTemplates = filteredTemplates;
             mobileThumbItems = [];
@@ -3199,9 +3318,9 @@
                     const knownAspect = getKnownAssetAspect(imgEl) ||
                         (imgEl && imgEl.naturalWidth && imgEl.naturalHeight ? `${imgEl.naturalWidth} / ${imgEl.naturalHeight}` : null);
 
-                    const isNearTarget = (s === targetSet && Math.abs(idx - targetProjIdx) <= 6) ||
-                        (targetProjIdx <= 3 && s === targetSet - 1 && idx >= count - 6) ||
-                        (targetProjIdx >= count - 4 && s === targetSet + 1 && idx <= 5);
+                    const isNearTarget = (s === targetSet && Math.abs(idx - targetProjIdx) <= 10) ||
+                        (targetProjIdx <= 6 && s === targetSet - 1 && idx >= count - 10) ||
+                        (targetProjIdx >= count - 7 && s === targetSet + 1 && idx <= 9);
                     const item = document.createElement("div");
                     item.className = "mobile-thumb-item";
                     item.dataset.projectIdx = String(idx);
@@ -3245,7 +3364,8 @@
             if (cachedThumbCenters.length > 0) {
                 thumbTargetPos = getScrollPosForThumbIdx(initialCloneIdx);
                 thumbScrollPos = thumbTargetPos;
-                mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                renderedThumbPos = thumbScrollPos;
+                mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
             }
 
             // 5. Post-layout sync verification
@@ -3256,7 +3376,8 @@
                     if (cachedThumbCenters.length > 0) {
                         thumbTargetPos = getScrollPosForThumbIdx(initialCloneIdx);
                         thumbScrollPos = thumbTargetPos;
-                        mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                        renderedThumbPos = thumbScrollPos;
+                        mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
                     }
                 }
                 if (mobileMainSwiper && !mobileMainSwiper.destroyed) {
@@ -3297,6 +3418,7 @@
                 isThumbTouching = true;
                 isThumbCoasting = false;
                 thumbVelocity = 0;
+                mobileThumbEl.classList.add("is-scrubbing");
                 thumbTouchStartX = e.clientX;
                 thumbLastTouchX = e.clientX;
                 thumbLastTouchTime = performance.now();
@@ -3314,7 +3436,7 @@
             mobileThumbEl.addEventListener("pointermove", (e) => {
                 if (!isThumbTouching) return;
                 const now = performance.now();
-                const dt = Math.max(1, now - thumbLastTouchTime);
+                const dt = Math.max(4, now - thumbLastTouchTime);
                 const dx = e.clientX - thumbLastTouchX;
 
                 thumbLastTouchX = e.clientX;
@@ -3323,12 +3445,16 @@
 
                 thumbScrollPos = clampBoundedMobileThumbPos(thumbScrollPos - dx);
                 thumbTargetPos = thumbScrollPos;
-                thumbVelocity = (-dx / dt) * 15;
+                const instantVel = (-dx / dt) * 15;
+                thumbVelocity = Math.max(-42, Math.min(42, thumbVelocity * 0.4 + instantVel * 0.6));
             }, { signal });
 
             const endThumbTouch = (e) => {
                 if (!isThumbTouching) return;
                 isThumbTouching = false;
+                if (performance.now() - thumbLastTouchTime > 80) {
+                    thumbVelocity = 0;
+                }
                 try {
                     if (mobileThumbEl.hasPointerCapture?.(e.pointerId)) {
                         mobileThumbEl.releasePointerCapture(e.pointerId);
@@ -3347,6 +3473,7 @@
 
                         // ONLY navigate if this thumbnail was ALREADY active when the tap started
                         if (wasActive && (tappedItem === touchedItem || tappedItem.classList.contains("is-active"))) {
+                            mobileThumbEl.classList.remove("is-scrubbing");
                             navigateToProject(activeMobileProjectIdx);
                             return;
                         }
@@ -3354,8 +3481,10 @@
                         // Inactive item tapped: activate and center it. NEVER navigate to project page!
                         isThumbCoasting = false;
                         thumbVelocity = 0;
+                        mobileThumbEl.classList.remove("is-scrubbing");
                         setActiveThumbByIdx(tappedIdx, true);
                         thumbTargetPos = getScrollPosForThumbIdx(tappedIdx);
+                        syncMobileVideos();
                         return;
                     }
                 }
@@ -3364,11 +3493,18 @@
                     isThumbCoasting = true;
                 } else {
                     isThumbCoasting = false;
+                    mobileThumbEl.classList.remove("is-scrubbing");
+                    if (projectsMobileMainSyncTimer) {
+                        clearTimeout(projectsMobileMainSyncTimer);
+                        projectsMobileMainSyncTimer = null;
+                    }
                     const centerIdx = findCenterThumbIdx();
                     if (centerIdx !== -1) {
                         setActiveThumbByIdx(centerIdx, true);
+                        syncMobileMainToProject(activeMobileProjectIdx);
                         thumbTargetPos = getScrollPosForThumbIdx(centerIdx);
                     }
+                    syncMobileVideos();
                 }
             };
 
@@ -3387,6 +3523,7 @@
             if (window.__mgIsTransitioning) {
                 wasTransitioning = true;
                 lastFrameTime = now;
+                mobileLastFrameTime = now;
                 projectsRafId = requestAnimationFrame(animateGallery);
                 return;
             }
@@ -3404,12 +3541,19 @@
                 startMarqueeDelay();
             }
 
+            const mobileDt = Math.min(34, Math.max(4, now - mobileLastFrameTime));
+            mobileLastFrameTime = now;
+            const mobileDtScale = mobileDt / 16.667;
+
             animateDesktop(now);
 
             if (isMobileLayout() && mobileThumbTrack && mobileThumbItems.length > 0) {
                 // When section is paused during page transition, freeze thumb strip to eliminate stutter & frame drops
                 if (section.classList.contains("is-marquee-paused")) {
-                    mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                    if (renderedThumbPos === null || Math.abs(renderedThumbPos - thumbScrollPos) > 0.05) {
+                        renderedThumbPos = thumbScrollPos;
+                        mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
+                    }
                     projectsRafId = requestAnimationFrame(animateGallery);
                     return;
                 }
@@ -3419,7 +3563,8 @@
                     if (cachedThumbCenters.length > 0 && activeThumbCloneIdx >= 0) {
                         thumbTargetPos = getScrollPosForThumbIdx(activeThumbCloneIdx);
                         thumbScrollPos = thumbTargetPos;
-                        mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                        renderedThumbPos = thumbScrollPos;
+                        mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
                         syncMobileVideos();
                     }
                 }
@@ -3428,9 +3573,9 @@
                     const centerIdx = findCenterThumbIdx();
                     if (centerIdx !== -1) setActiveThumbByIdx(centerIdx, true);
                 } else if (isThumbCoasting) {
-                    thumbScrollPos = clampBoundedMobileThumbPos(thumbScrollPos + thumbVelocity);
+                    thumbScrollPos = clampBoundedMobileThumbPos(thumbScrollPos + thumbVelocity * mobileDtScale);
                     thumbTargetPos = thumbScrollPos;
-                    thumbVelocity *= 0.90;
+                    thumbVelocity *= Math.pow(0.90, mobileDtScale);
 
                     const centerIdx = findCenterThumbIdx();
                     if (centerIdx !== -1) setActiveThumbByIdx(centerIdx, true);
@@ -3438,13 +3583,26 @@
                     if (Math.abs(thumbVelocity) < 0.8 || !isMobileInfinite) {
                         isThumbCoasting = false;
                         thumbVelocity = 0;
+                        mobileThumbEl?.classList.remove("is-scrubbing");
+                        if (projectsMobileMainSyncTimer) {
+                            clearTimeout(projectsMobileMainSyncTimer);
+                            projectsMobileMainSyncTimer = null;
+                        }
                         if (centerIdx !== -1) {
                             setActiveThumbByIdx(centerIdx, true);
+                            syncMobileMainToProject(activeMobileProjectIdx);
                             thumbTargetPos = getScrollPosForThumbIdx(centerIdx);
                         }
+                        syncMobileVideos();
                     }
                 } else {
-                    thumbScrollPos += (thumbTargetPos - thumbScrollPos) * 0.18;
+                    const dist = thumbTargetPos - thumbScrollPos;
+                    if (Math.abs(dist) > 0.15) {
+                        const snapAlpha = 1 - Math.pow(1 - 0.18, mobileDtScale);
+                        thumbScrollPos += dist * snapAlpha;
+                    } else {
+                        thumbScrollPos = thumbTargetPos;
+                    }
                 }
 
                 if (isMobileInfinite && thumbSingleSetWidth > 0) {
@@ -3475,7 +3633,10 @@
                     }
                 }
 
-                mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                if (renderedThumbPos === null || Math.abs(renderedThumbPos - thumbScrollPos) > 0.05) {
+                    renderedThumbPos = thumbScrollPos;
+                    mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
+                }
             }
 
             projectsRafId = requestAnimationFrame(animateGallery);
@@ -4013,7 +4174,7 @@
                 measureDesktopMetrics({ preserveAnchor: true });
                 checkHeaderCollisions();
                 if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
-                    startHeaderMarquee(trackCards[hoveredCardIndex]);
+                    startHeaderMarquee(trackCards[hoveredCardIndex], true);
                 }
                 scheduleDesktopVideoSync(60);
             } else {
@@ -4025,7 +4186,8 @@
                     thumbTargetPos = getScrollPosForThumbIdx(activeThumbCloneIdx);
                     thumbScrollPos = thumbTargetPos;
                     if (mobileThumbTrack) {
-                        mobileThumbTrack.style.transform = `translate3d(${-thumbScrollPos}px, 0, 0)`;
+                        renderedThumbPos = thumbScrollPos;
+                        mobileThumbTrack.style.transform = `translate3d(${(-thumbScrollPos).toFixed(2)}px, 0, 0)`;
                     }
                 }
                 if (!section.classList.contains("is-marquee-paused")) {
@@ -4152,6 +4314,10 @@
         if (projectsRevealSafetyTimer) {
             clearTimeout(projectsRevealSafetyTimer);
             projectsRevealSafetyTimer = null;
+        }
+        if (projectsMobileMainSyncTimer) {
+            clearTimeout(projectsMobileMainSyncTimer);
+            projectsMobileMainSyncTimer = null;
         }
         if (aspectPersistTimer) {
             clearTimeout(aspectPersistTimer);

@@ -480,8 +480,17 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
 .projects-track.is-wheel-scrolling .project-media-wrap,
 .projects-track.is-wheel-scrolling .project-header,
 .projects-track.is-wheel-scrolling .project-client,
-.projects-track.is-wheel-scrolling .project-subtitle {
+.projects-track.is-wheel-scrolling .project-subtitle,
+.projects-track.is-zooming .project-media-wrap,
+.projects-track.is-zooming .project-header,
+.projects-track.is-zooming .project-client,
+.projects-track.is-zooming .project-subtitle {
     transition: none !important;
+}
+
+.projects-track.is-zooming .project-texts-wrap.is-overflowing {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
 }
 
 /* Hide nested raw Webflow CMS subcategory list inside cards */
@@ -804,7 +813,6 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
         padding: 0 !important;
         overflow: hidden;
         /* background-color: var(--media-bg-color); */
-        transform: translateZ(0);
     }
 
     .mobile-media-box img {
@@ -862,7 +870,7 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
     .mobile-thumb-swiper {
         width: 100%;
         overflow: hidden;
-        touch-action: pan-y;
+        touch-action: none;
         cursor: grab;
     }
 
@@ -896,11 +904,13 @@ video:not(.home-slide-video):not(.project-preview-video):not(.mobile-main-video)
         opacity: 0.28;
         transition: opacity 0.2s ease;
         -webkit-tap-highlight-color: transparent;
-        -webkit-backface-visibility: hidden;
-        backface-visibility: hidden;
         cursor: pointer;
         user-select: none;
         -webkit-user-select: none;
+    }
+
+    .mobile-thumb-swiper.is-scrubbing .mobile-thumb-item {
+        transition: none !important;
     }
 
     .mobile-thumb-item.is-active {

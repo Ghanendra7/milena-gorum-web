@@ -280,11 +280,13 @@ function initOsmoBoilerplate() {
                     section.classList.add("is-marquee-paused");
                 }
 
-                // Save visual track position only if projects.js hasn't already saved the un-virtualized scrollPos
+                // Save accurate un-virtualized scrollPos if available, falling back to transform parse
                 try {
                     if (sessionStorage.getItem("mg_projects_saved_scroll") === null) {
                         const prjTrack = current.querySelector(".projects-track");
-                        if (prjTrack && prjTrack.style.transform) {
+                        if (prjTrack && Number.isFinite(prjTrack._currentScrollPos)) {
+                            sessionStorage.setItem("mg_projects_saved_scroll", String(Math.round(prjTrack._currentScrollPos)));
+                        } else if (prjTrack && prjTrack.style.transform) {
                             const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
                             if (match && match[1]) {
                                 sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
@@ -429,11 +431,13 @@ function initOsmoBoilerplate() {
                 section.classList.add("is-marquee-paused");
             }
 
-            // Save visual track position only if projects.js hasn't already saved the un-virtualized scrollPos
+            // Save accurate un-virtualized scrollPos if available, falling back to transform parse
             try {
                 if (sessionStorage.getItem("mg_projects_saved_scroll") === null) {
                     const prjTrack = current.querySelector(".projects-track");
-                    if (prjTrack && prjTrack.style.transform) {
+                    if (prjTrack && Number.isFinite(prjTrack._currentScrollPos)) {
+                        sessionStorage.setItem("mg_projects_saved_scroll", String(Math.round(prjTrack._currentScrollPos)));
+                    } else if (prjTrack && prjTrack.style.transform) {
                         const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
                         if (match && match[1]) {
                             sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
@@ -705,22 +709,26 @@ function initOsmoBoilerplate() {
             const zoomBtns = Array.from(next.querySelectorAll(".zoom-controls .btn-zoom-in, .zoom-controls .btn-zoom-out"));
             const allNavTargets = [navTop, ...filterItems, ...zoomBtns].filter(Boolean);
 
-            // 4. Select the tagged Set 1 visible cards for staggered floating entrance
+            // 4. Select the tagged Set 1 visible cards' inner links for staggered floating entrance
+            // (Animating .project-link avoids overwriting .project-card's horizontal translate3d position)
             let visibleCards = [];
             if (isDesktop && section) {
                 const taggedCards = Array.from(section.querySelectorAll('.desktop-gallery-stage .project-card[data-initial-visible="true"]'));
+                let chosenCards = [];
                 if (taggedCards.length) {
                     const viewportWidth = window.innerWidth;
+                    const firstLeft = taggedCards[0]?.getBoundingClientRect().left ?? 0;
                     const onScreen = taggedCards.filter((card) => {
-                        const cardLeft = card.offsetLeft - (taggedCards[0]?.offsetLeft || 0);
+                        const cardLeft = card.getBoundingClientRect().left - firstLeft;
                         return cardLeft < viewportWidth + 120;
                     });
-                    visibleCards = onScreen.length ? onScreen.slice(0, 15) : taggedCards.slice(0, 5);
+                    chosenCards = onScreen.length ? onScreen.slice(0, 15) : taggedCards.slice(0, 5);
                 } else {
                     const allCards = Array.from(section.querySelectorAll(".desktop-gallery-stage .project-card"));
                     const setSize = Math.floor(allCards.length / 3);
-                    visibleCards = setSize >= 1 ? allCards.slice(setSize, setSize + 15) : allCards.slice(0, 5);
+                    chosenCards = setSize >= 1 ? allCards.slice(setSize, setSize + 15) : allCards.slice(0, 5);
                 }
+                visibleCards = chosenCards.map((card) => card.querySelector(".project-link") || card);
             }
 
             const mobileStage = !isDesktop && section ? section.querySelector(".mobile-gallery-stage") : null;
@@ -770,9 +778,9 @@ function initOsmoBoilerplate() {
                     gsap.set(visibleCards, { clearProps: "opacity,transform,y,yPercent" });
                 }
                 if (isDesktop && section) {
-                    const currentCards = section.querySelectorAll(".desktop-gallery-stage .project-card");
-                    if (currentCards.length) {
-                        gsap.set(currentCards, { clearProps: "opacity,transform,y,yPercent" });
+                    const currentLinks = section.querySelectorAll(".desktop-gallery-stage .project-card .project-link");
+                    if (currentLinks.length) {
+                        gsap.set(currentLinks, { clearProps: "opacity,transform,y,yPercent" });
                     }
                 }
                 if (mobileStage) {
