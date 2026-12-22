@@ -10,6 +10,12 @@
     let activeDesktopVideo = null;
     let activeMobileVideo = null;
     let appearTimeline = null;
+    let checkGsapInterval = null;
+    let checkGsapTimeout = null;
+    let resizeMarqueeTimer = null;
+    let restoreScrollRaf = null;
+    const restoreScrollTimers = [];
+    let activeShowDesktopPreview = null;
     const indexMarqueeTimelines = [];
 
     const TABLET_PORTRAIT_BREAKPOINT = 1024;
@@ -424,7 +430,9 @@
                             desktopMediaContainer.querySelectorAll(".index-media-item").forEach((b, idx) => {
                                 b.classList.toggle("is-active", idx === 0);
                             });
-                            showDesktopPreview(currentMedia[0], slug);
+                            if (typeof activeShowDesktopPreview === "function") {
+                                activeShowDesktopPreview(currentMedia[0], slug);
+                            }
                         }
                     }
                 }
@@ -439,13 +447,26 @@
         if (typeof gsap !== "undefined") {
             executeAnim();
         } else {
-            const checkGsap = setInterval(() => {
+            if (checkGsapInterval) clearInterval(checkGsapInterval);
+            if (checkGsapTimeout) clearTimeout(checkGsapTimeout);
+            checkGsapInterval = setInterval(() => {
                 if (typeof gsap !== "undefined") {
-                    clearInterval(checkGsap);
+                    clearInterval(checkGsapInterval);
+                    checkGsapInterval = null;
+                    if (checkGsapTimeout) {
+                        clearTimeout(checkGsapTimeout);
+                        checkGsapTimeout = null;
+                    }
                     executeAnim();
                 }
             }, 20);
-            setTimeout(() => clearInterval(checkGsap), 2000);
+            checkGsapTimeout = setTimeout(() => {
+                if (checkGsapInterval) {
+                    clearInterval(checkGsapInterval);
+                    checkGsapInterval = null;
+                }
+                checkGsapTimeout = null;
+            }, 2000);
         }
     };
 
@@ -485,8 +506,7 @@
         const isComingFromDetail = Boolean(
             scope?._isFromProjectDetail ||
             window.__mgEnteringFromDetail ||
-            isRestoreFromDetail ||
-            sessionStorage.getItem("mg_restore_from_detail") === "true"
+            isRestoreFromDetail
         );
         const isRestoring = isComingFromDetail;
 
@@ -782,6 +802,8 @@
 
             previewStage.classList.add("is-visible");
         };
+
+        activeShowDesktopPreview = showDesktopPreview;
 
         const hideDesktopPreview = () => {
             if (!previewStage) return;
@@ -1485,24 +1507,30 @@
                 if (window.lenis && typeof window.lenis.scrollTo === "function") {
                     try { window.lenis.scrollTo(restoreScroll, { immediate: true }); } catch (_) { }
                 }
-                requestAnimationFrame(() => {
+                if (restoreScrollRaf !== null) cancelAnimationFrame(restoreScrollRaf);
+                restoreScrollRaf = requestAnimationFrame(() => {
+                    restoreScrollRaf = null;
+                    if (signal.aborted) return;
                     window.scrollTo(0, restoreScroll);
                     if (window.lenis && typeof window.lenis.scrollTo === "function") {
                         try { window.lenis.scrollTo(restoreScroll, { immediate: true }); } catch (_) { }
                     }
                 });
-                setTimeout(() => {
+                const t1 = setTimeout(() => {
+                    if (signal.aborted) return;
                     window.scrollTo(0, restoreScroll);
                     if (window.lenis && typeof window.lenis.scrollTo === "function") {
                         try { window.lenis.scrollTo(restoreScroll, { immediate: true }); } catch (_) { }
                     }
                 }, 50);
-                setTimeout(() => {
+                const t2 = setTimeout(() => {
+                    if (signal.aborted) return;
                     window.scrollTo(0, restoreScroll);
                     if (window.lenis && typeof window.lenis.scrollTo === "function") {
                         try { window.lenis.scrollTo(restoreScroll, { immediate: true }); } catch (_) { }
                     }
                 }, 200);
+                restoreScrollTimers.push(t1, t2);
             }
         };
 
@@ -1510,7 +1538,6 @@
         fetchRemainingIndexPages();
 
         // Window resize handler: collapse mobile drawer if transitioning to desktop, or clean desktop hover if transitioning to mobile
-        let resizeMarqueeTimer = null;
         window.addEventListener("resize", () => {
             if (isMobileLayout()) {
                 hideDesktopPreview();
@@ -1538,7 +1565,7 @@
             }).catch(() => { });
         }
 
-        // Transition completion: ensure active mobile media preview is fully rendered
+        // Transition completion: ensure active mobile media preview or hovered desktop row is fully activated
         window.addEventListener("mg-transition-complete", (e) => {
             if (e.detail?.namespace === "index" || !e.detail?.namespace) {
                 if (isMobileLayout() && activeMobileRow) {
@@ -1547,6 +1574,35 @@
                     const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
                     if (currentMedia.length && currentMedia[aIdx]) {
                         selectMobileMedia(activeMobileRow, currentMedia[aIdx]);
+                    }
+                } else if (!isMobileLayout() && !isAppearAnimating) {
+                    const hoveredRow = list.querySelector(".index-row:hover");
+                    if (hoveredRow) {
+                        list.classList.add("has-hovered-item");
+                        hoveredRow.classList.add("is-hovered");
+                        startRowMarquee(hoveredRow);
+
+                        const slug = getProjectSlug(hoveredRow);
+                        const colNum = hoveredRow.querySelector(".index-col-num");
+                        const projectNum = padTwoDigits(hoveredRow.getAttribute("data-project-num") || colNum?.textContent?.trim() || "");
+                        if (slug && !hoveredRow._isHydrated) {
+                            enqueueHydration(hoveredRow, slug, projectNum, true);
+                        }
+
+                        const desktopMediaContainer = hoveredRow.querySelector(".index-media-desktop");
+                        const currentMedia = hoveredRow._mediaItems || [];
+                        if (desktopMediaContainer && currentMedia.length) {
+                            const fullHeight = desktopMediaContainer.scrollHeight;
+                            if (fullHeight > 19) {
+                                desktopMediaContainer.style.setProperty("--media-overflow-height", `${fullHeight}px`);
+                            } else {
+                                desktopMediaContainer.style.removeProperty("--media-overflow-height");
+                            }
+                            desktopMediaContainer.querySelectorAll(".index-media-item").forEach((b, idx) => {
+                                b.classList.toggle("is-active", idx === 0);
+                            });
+                            showDesktopPreview(currentMedia[0], slug);
+                        }
                     }
                 }
             }
@@ -1563,6 +1619,27 @@
             appearTimeline = null;
         }
         isAppearAnimating = false;
+
+        if (checkGsapInterval) {
+            clearInterval(checkGsapInterval);
+            checkGsapInterval = null;
+        }
+        if (checkGsapTimeout) {
+            clearTimeout(checkGsapTimeout);
+            checkGsapTimeout = null;
+        }
+        if (resizeMarqueeTimer) {
+            clearTimeout(resizeMarqueeTimer);
+            resizeMarqueeTimer = null;
+        }
+        if (restoreScrollRaf !== null) {
+            cancelAnimationFrame(restoreScrollRaf);
+            restoreScrollRaf = null;
+        }
+        while (restoreScrollTimers.length) {
+            clearTimeout(restoreScrollTimers.pop());
+        }
+        activeShowDesktopPreview = null;
 
         if (indexAbortController) {
             indexAbortController.abort();

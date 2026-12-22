@@ -792,11 +792,6 @@ function initOsmoBoilerplate() {
                 if (indexList) {
                     indexList.classList.remove("is-appearing");
                     indexList.style.pointerEvents = "";
-                    const hoveredRow = indexList.querySelector(".index-row:hover");
-                    if (hoveredRow && isDesktop) {
-                        indexList.classList.add("has-hovered-item");
-                        hoveredRow.classList.add("is-hovered");
-                    }
                 }
                 if (allInfoTargets.length) {
                     gsap.set(allInfoTargets, { clearProps: "transform,opacity" });
