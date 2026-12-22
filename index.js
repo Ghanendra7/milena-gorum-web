@@ -262,7 +262,22 @@
     };
 
     const getDesktopPreviewSizes = () => "460px";
-    const getMobilePreviewSizes = () => `${Math.max(320, Math.round(window.innerWidth * 0.8))}px`;
+    const getMobilePreviewSizes = () => (window.innerWidth <= 767 ? "154px" : "219px");
+
+    const getMobileMaxImgHeight = () => {
+        const w = window.innerWidth;
+        if (w <= 767) return 140;
+        if (w <= 991) return 200;
+        return 300;
+    };
+
+    const getMobileRenderedImgHeight = (natW, natH, boxW) => {
+        if (!natW || !natH) return 0;
+        const w = boxW > 0 ? boxW : (window.innerWidth <= 767 ? 154 : 219);
+        const maxH = getMobileMaxImgHeight();
+        const scale = Math.min(1, w / natW, maxH / natH);
+        return Math.round(natH * scale);
+    };
 
     const buildImageSpec = (media, isMobile) => {
         if (!media) return null;
@@ -275,19 +290,31 @@
         return { url, srcset, sizes, key };
     };
 
-    const applyImgSpec = (imgEl, spec) => {
+    const applyImgSpec = (imgEl, spec, decodedEntry) => {
         if (!imgEl || !spec) return;
+        imgEl.loading = "eager";
+        imgEl.decoding = "sync";
+        imgEl.setAttribute("loading", "eager");
+        imgEl.setAttribute("decoding", "sync");
         if (imgEl.dataset.mgSpecKey === spec.key && imgEl.complete && imgEl.naturalWidth > 0) {
             return;
         }
-        if (spec.srcset) {
-            if (spec.sizes) imgEl.sizes = spec.sizes;
-            imgEl.srcset = spec.srcset;
-        } else {
+        // When we already decoded a specific candidate URL, assign it directly so the browser
+        // pulls the exact cached bitmap without re-evaluating srcset or decoding twice.
+        if (decodedEntry && decodedEntry.currentSrc) {
             imgEl.removeAttribute("srcset");
             imgEl.removeAttribute("sizes");
+            imgEl.src = decodedEntry.currentSrc;
+        } else {
+            if (spec.srcset) {
+                if (spec.sizes) imgEl.sizes = spec.sizes;
+                imgEl.srcset = spec.srcset;
+            } else {
+                imgEl.removeAttribute("srcset");
+                imgEl.removeAttribute("sizes");
+            }
+            imgEl.src = spec.url;
         }
-        imgEl.src = spec.url;
         imgEl.dataset.mgSpecKey = spec.key;
     };
 
@@ -657,9 +684,13 @@
         const rows = Array.from(list.querySelectorAll(".index-row"));
         if (!rows.length) return;
 
-        // Neutralize broken 403 Webflow SVG placeholders
+        // Neutralize broken 403 Webflow SVG placeholders & disable lazy/async paint on preview imgs
         const TRANSPARENT_PIXEL = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3C/svg%3E";
         scope.querySelectorAll(".index-mobile-img, .index-preview-img").forEach((img) => {
+            img.loading = "eager";
+            img.decoding = "sync";
+            img.setAttribute("loading", "eager");
+            img.setAttribute("decoding", "sync");
             const s = img.getAttribute("src") || "";
             if (s.includes("placeholder")) {
                 img.src = TRANSPARENT_PIXEL;
@@ -878,7 +909,7 @@
             if (previewImg && spec) {
                 previewImg.style.display = "block";
                 if (cachedEntry) {
-                    applyImgSpec(previewImg, spec);
+                    applyImgSpec(previewImg, spec, cachedEntry);
                     previewImg.style.opacity = "1";
                     if (!media.natW && cachedEntry.natW) media.natW = cachedEntry.natW;
                     if (!media.natH && cachedEntry.natH) media.natH = cachedEntry.natH;
@@ -889,13 +920,13 @@
                         if (entry) {
                             if (!media.natW && entry.natW) media.natW = entry.natW;
                             if (!media.natH && entry.natH) media.natH = entry.natH;
-                            applyImgSpec(previewImg, spec);
+                            applyImgSpec(previewImg, spec, entry);
                             previewImg.style.opacity = "1";
                             if (previewVideoEl && media.videoId && previewVideoEl.dataset.currentId === media.videoId) {
                                 previewVideoEl.poster = entry.currentSrc;
                             }
                         } else {
-                            applyImgSpec(previewImg, spec);
+                            applyImgSpec(previewImg, spec, null);
                             previewImg.style.opacity = "1";
                         }
                     });
@@ -1128,7 +1159,7 @@
             if (cachedEntry) {
                 if (!media.natW && cachedEntry.natW) media.natW = cachedEntry.natW;
                 if (!media.natH && cachedEntry.natH) media.natH = cachedEntry.natH;
-                applyImgSpec(mobileImg, spec);
+                applyImgSpec(mobileImg, spec, cachedEntry);
                 mobileImg.style.display = "block";
                 mobileImg.style.opacity = "1";
                 mobileImg.style.visibility = "visible";
@@ -1139,11 +1170,12 @@
                 return;
             }
 
-            // Cold image: hold current box height or reserve known aspect ratio so siblings don't jump
+            // Cold image: hold current box height (for 01->02 switches) or exact Webflow-capped height
             const currentBoxH = mobileMediaBox.offsetHeight;
-            if (knownW > 0 && knownH > 0) {
-                mobileMediaBox.style.aspectRatio = `${knownW} / ${knownH}`;
-                mobileMediaBox.style.minHeight = "";
+            const cappedH = getMobileRenderedImgHeight(knownW, knownH, mobileMediaBox.offsetWidth);
+            mobileMediaBox.style.aspectRatio = "";
+            if (cappedH > 0) {
+                mobileMediaBox.style.minHeight = `${cappedH}px`;
             } else if (currentBoxH > 0) {
                 mobileMediaBox.style.minHeight = `${currentBoxH}px`;
             }
@@ -1164,13 +1196,10 @@
                 if (typeof onReady === "function") onReady();
             };
 
-            // When opening a row with known aspect ratio, animate immediately; otherwise wait briefly for decode
+            // Wait for the cold image to finish decoding before opening the drawer so it never
+            // paints top-to-bottom or pushes sibling rows down mid-open (with a safe 2.5s cap).
             if (typeof onReady === "function") {
-                if (knownW > 0 && knownH > 0) {
-                    callOnReady();
-                } else {
-                    readyTimer = setTimeout(callOnReady, 350);
-                }
+                readyTimer = setTimeout(callOnReady, 2500);
             }
 
             preloadAndDecodeImage(spec).then((entry) => {
@@ -1182,7 +1211,7 @@
                     if (!media.natW && entry.natW) media.natW = entry.natW;
                     if (!media.natH && entry.natH) media.natH = entry.natH;
                 }
-                applyImgSpec(mobileImg, spec);
+                applyImgSpec(mobileImg, spec, entry);
                 mobileImg.style.opacity = "1";
                 mobileMediaBox.style.aspectRatio = "";
                 mobileMediaBox.style.minHeight = "";
@@ -1222,6 +1251,13 @@
             row.classList.add("is-expanded");
             list.classList.add("has-active-mobile");
             startRowMarquee(row);
+
+            const slug = getProjectSlug(row);
+            const colNum = row.querySelector(".index-col-num");
+            const projectNum = padTwoDigits(row.getAttribute("data-project-num") || colNum?.textContent?.trim() || "");
+            if (slug && !row._isHydrated) {
+                enqueueHydration(row, slug, projectNum, true);
+            }
 
             const drawer = row.querySelector(".index-row-drawer");
             if (!drawer) return;
@@ -1373,7 +1409,7 @@
         // ----------------------------------------------------
         // ASYNC HYDRATION (PRIORITY QUEUE FOR PROJECT DETAIL MEDIA)
         // ----------------------------------------------------
-        const MAX_HYDRATE_CONCURRENCY = 4;
+        const MAX_HYDRATE_CONCURRENCY = isMobileLayout() ? 2 : 4;
         const hydrateQueue = [];
         let activeHydrations = 0;
 
@@ -1662,8 +1698,10 @@
             // ASYNC HYDRATION (> 5 ITEMS)
             // Fetch project detail page to bypass Webflow's 5-item nested cap
             // ----------------------------------------------------
+            // On desktop hydrate eagerly in background; on mobile let -01 image preloading go first
+            // and hydrate full galleries on row expand (or after the initial image batch warms up).
             const projectSlug = getProjectSlug(row);
-            if (projectSlug) {
+            if (projectSlug && !isMobileLayout()) {
                 enqueueHydration(row, projectSlug, projectNum, false);
             }
         };
@@ -1822,14 +1860,36 @@
                     .map((r) => (r._mediaItems && r._mediaItems[0]) || null)
                     .filter(Boolean);
                 let active = 0;
-                const MAX_CONCURRENCY = 2;
+                let doneCount = 0;
+                let startedHydration = false;
+                const MAX_CONCURRENCY = 3;
+                const HYDRATE_AFTER_FIRST_N = Math.min(15, queue.length);
+
+                const kickOffBackgroundHydration = () => {
+                    if (startedHydration || signal.aborted || !isMobileLayout()) return;
+                    startedHydration = true;
+                    rows.forEach((r, idx) => {
+                        if (r._isHydrated || r._isHydrating) return;
+                        const s = getProjectSlug(r);
+                        if (!s) return;
+                        const cn = r.querySelector(".index-col-num");
+                        const pNum = padTwoDigits(r.getAttribute("data-project-num") || cn?.textContent?.trim() || idx + 1);
+                        enqueueHydration(r, s, pNum, false);
+                    });
+                };
 
                 const pump = () => {
                     if (signal.aborted || !isMobileLayout()) return;
+                    if (!startedHydration && (doneCount >= HYDRATE_AFTER_FIRST_N || (queue.length === 0 && active === 0))) {
+                        kickOffBackgroundHydration();
+                    }
                     while (active < MAX_CONCURRENCY && queue.length > 0) {
                         const media = queue.shift();
                         const spec = buildImageSpec(media, true);
-                        if (!spec || decodedImageCache.has(spec.key)) continue;
+                        if (!spec || decodedImageCache.has(spec.key)) {
+                            doneCount++;
+                            continue;
+                        }
                         active++;
                         preloadAndDecodeImage(spec)
                             .then((entry) => {
@@ -1839,9 +1899,13 @@
                                 }
                             })
                             .finally(() => {
+                                doneCount++;
                                 active = Math.max(0, active - 1);
                                 pump();
                             });
+                    }
+                    if (!startedHydration && (doneCount >= HYDRATE_AFTER_FIRST_N || (queue.length === 0 && active === 0))) {
+                        kickOffBackgroundHydration();
                     }
                 };
                 pump();
@@ -1851,11 +1915,11 @@
                 mobilePreloadTimer = null;
                 if (signal.aborted || !isMobileLayout()) return;
                 if (typeof window.requestIdleCallback === "function") {
-                    mobilePreloadIdleId = window.requestIdleCallback(runPreload, { timeout: 2500 });
+                    mobilePreloadIdleId = window.requestIdleCallback(runPreload, { timeout: 1000 });
                 } else {
                     runPreload();
                 }
-            }, 600);
+            }, 100);
         };
 
         if (isMobileLayout() && !window.__mgIsTransitioning) {
