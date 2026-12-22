@@ -14,10 +14,15 @@
     let projectsVideoSyncTimer = null;
     let projectsPreloadTimer = null;
     let projectsOverflowTimer = null;
+    let projectsWheelIdleTimer = null;
+    let projectsThumbAspectTimer = null;
+    let projectsRevealSafetyTimer = null;
     let aspectPersistTimer = null;
     const projectsPaginationCommitTimers = new Set();
     let mobileMainSwiper = null;
     let activeHeaderMarqueeTimeline = null;
+    let activeHeaderMarqueeResetTween = null;
+    let activeHeaderMarqueeResetCard = null;
     let activeHeaderMarqueeCard = null;
     let activeDesktopVideoPool = [];
     let activeMobileVideoPool = [];
@@ -818,7 +823,6 @@
         let isDragging = false;
         let isWheelActive = false;
         let isWheelCoasting = false;
-        let wheelIdleTimer = null;
         let dragMovedDist = 0;
         let startPointerX = 0;
         let lastPointerX = 0;
@@ -1023,9 +1027,13 @@
                             if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
                             reclaimVideoElement(card._previewVideo, card);
                         }
-                        if (card.classList.contains("is-hovered")) {
+                        if (card.classList.contains("is-hovered") || hoveredCardIndex === i) {
                             card.classList.remove("is-hovered");
                             stopHeaderMarquee(card);
+                            if (hoveredCardIndex === i) {
+                                hoveredCardIndex = -1;
+                                track.classList.remove("is-hovering-card");
+                            }
                         }
                         if (card.parentNode === track) card.remove();
                     }
@@ -1039,9 +1047,13 @@
                             if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
                             reclaimVideoElement(card._previewVideo, card);
                         }
-                        if (card.classList.contains("is-hovered")) {
+                        if (card.classList.contains("is-hovered") || hoveredCardIndex === i) {
                             card.classList.remove("is-hovered");
                             stopHeaderMarquee(card);
+                            if (hoveredCardIndex === i) {
+                                hoveredCardIndex = -1;
+                                track.classList.remove("is-hovering-card");
+                            }
                         }
                         if (card.parentNode === track) card.remove();
                     }
@@ -1104,9 +1116,13 @@
                         if (poolIdx !== -1) desktopVideoPool.splice(poolIdx, 1);
                         reclaimVideoElement(card._previewVideo, card);
                     }
-                    if (card.classList.contains("is-hovered")) {
+                    if (card.classList.contains("is-hovered") || (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex] === card)) {
                         card.classList.remove("is-hovered");
                         stopHeaderMarquee(card);
+                        if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex] === card) {
+                            hoveredCardIndex = -1;
+                            track.classList.remove("is-hovering-card");
+                        }
                     }
                     if (card.parentNode === track) {
                         card.remove();
@@ -1696,7 +1712,7 @@
             const video = card._previewVideo || getValidVideo(card);
             if (!video) return;
             if (!video.paused) video.pause();
-            video.currentTime = 0;
+            try { video.currentTime = 0; } catch (_) { }
         };
 
         const HEADER_MARQUEE_EDGE_OVERSCROLL = 6;
@@ -1714,6 +1730,11 @@
                 activeHeaderMarqueeTimeline = null;
             }
             const targetCard = card || activeHeaderMarqueeCard;
+            if (activeHeaderMarqueeResetTween && targetCard && activeHeaderMarqueeResetCard === targetCard) {
+                try { activeHeaderMarqueeResetTween.kill(); } catch (_) { }
+                activeHeaderMarqueeResetTween = null;
+                activeHeaderMarqueeResetCard = null;
+            }
             if (targetCard) {
                 const textsWrap = targetCard.querySelector(".project-texts-wrap");
                 const inner = textsWrap ? textsWrap.querySelector(".project-texts-inner") : null;
@@ -1721,7 +1742,7 @@
                     gsap.killTweensOf(inner);
                     const currentX = gsap.getProperty(inner, "x") || 0;
                     if (Math.abs(currentX) > 0.5) {
-                        gsap.to(inner, {
+                        const tween = gsap.to(inner, {
                             x: 0,
                             duration: 0.35,
                             ease: "power2.out",
@@ -1731,10 +1752,16 @@
                                 updateHeaderStopFade(textsWrap, gsap.getProperty(inner, "x") || 0);
                             },
                             onComplete: () => {
+                                if (activeHeaderMarqueeResetTween === tween) {
+                                    activeHeaderMarqueeResetTween = null;
+                                    activeHeaderMarqueeResetCard = null;
+                                }
                                 gsap.set(inner, { clearProps: "transform,x" });
                                 textsWrap.classList.remove("is-marquee-fading-left");
                             }
                         });
+                        activeHeaderMarqueeResetTween = tween;
+                        activeHeaderMarqueeResetCard = targetCard;
                     } else {
                         gsap.set(inner, { clearProps: "transform,x" });
                         if (textsWrap) {
@@ -2170,6 +2197,7 @@
             const { preserveAnchor = false } = options;
             const savedAnchor = preserveAnchor ? getFirstVisibleCardAnchor() : null;
 
+            stopHeaderMarquee();
             reclaimDesktopVideos();
             track.innerHTML = "";
             trackCards = [];
@@ -2182,6 +2210,7 @@
             mountedMaxRight = 0;
             trackOriginX = 0;
             hoveredCardIndex = -1;
+            track.classList.remove("is-hovering-card");
             isWheelCoasting = false;
             track.classList.remove("is-wheel-scrolling");
             lastVideoSyncScrollPos = -999999;
@@ -2295,6 +2324,7 @@
                 if (c.classList.contains("is-hovered")) {
                     c.classList.remove("is-hovered");
                     stopHoverVideo(c);
+                    stopHeaderMarquee(c);
                 }
             });
             checkHeaderCollisions();
@@ -2349,8 +2379,10 @@
                 }
                 isWheelCoasting = true;
 
-                clearTimeout(wheelIdleTimer);
-                wheelIdleTimer = setTimeout(() => {
+                if (projectsWheelIdleTimer) clearTimeout(projectsWheelIdleTimer);
+                projectsWheelIdleTimer = setTimeout(() => {
+                    projectsWheelIdleTimer = null;
+                    if (signal.aborted) return;
                     isWheelActive = false;
                 }, 140);
 
@@ -2751,13 +2783,15 @@
 
                 if (video.readyState >= 2) {
                     activeSlideEl.classList.add("is-video-playing");
-                } else {
-                    const onPlaying = () => {
-                        if (mobileMainSwiper && mobileMainSwiper.slides && mobileMainSwiper.slides[mobileMainSwiper.activeIndex] === activeSlideEl) {
-                            activeSlideEl.classList.add("is-video-playing");
+                } else if (!video._hasMobilePlayingListener) {
+                    video._hasMobilePlayingListener = true;
+                    video.addEventListener("playing", () => {
+                        if (signal.aborted) return;
+                        const ownerSlide = video.closest(".swiper-slide");
+                        if (ownerSlide && mobileMainSwiper && mobileMainSwiper.slides && mobileMainSwiper.slides[mobileMainSwiper.activeIndex] === ownerSlide) {
+                            ownerSlide.classList.add("is-video-playing");
                         }
-                    };
-                    video.addEventListener("playing", onPlaying, { once: true });
+                    }, { signal });
                 }
 
                 video.muted = true;
@@ -2936,6 +2970,10 @@
         const buildMobileGallery = (filteredTemplates) => {
             if (!mobileMainEl || !mobileThumbEl || !mobileThumbTrack) return;
 
+            if (projectsThumbAspectTimer) {
+                clearTimeout(projectsThumbAspectTimer);
+                projectsThumbAspectTimer = null;
+            }
             reclaimMobileVideos();
             isThumbTouching = false;
             isThumbCoasting = false;
@@ -3117,11 +3155,11 @@
             let cloneIdxCounter = 0;
             const targetSet = Math.floor(thumbSetsNeeded / 2);
 
-            let debouncedThumbTimer = null;
             const onThumbAspectReady = () => {
-                if (debouncedThumbTimer) return;
-                debouncedThumbTimer = setTimeout(() => {
-                    debouncedThumbTimer = null;
+                if (projectsThumbAspectTimer) return;
+                projectsThumbAspectTimer = setTimeout(() => {
+                    projectsThumbAspectTimer = null;
+                    if (signal.aborted) return;
                     measureMobileThumbMetrics();
                     if (!isThumbTouching && !isThumbCoasting && activeThumbCloneIdx >= 0) {
                         thumbTargetPos = getScrollPosForThumbIdx(activeThumbCloneIdx);
@@ -3542,6 +3580,7 @@
                 clearRestorationState();
                 userHasInteractedDesktop = false;
                 hasMarqueeMoved = false;
+                activeMobileProjectIdx = 0;
                 parentFilterBtns.forEach((b) => b.classList.remove("is-active"));
                 btn.classList.add("is-active");
 
@@ -3560,6 +3599,7 @@
                 clearRestorationState();
                 userHasInteractedDesktop = false;
                 hasMarqueeMoved = false;
+                activeMobileProjectIdx = 0;
                 subFilterBtns.forEach((b) => b.classList.remove("is-active"));
                 btn.classList.add("is-active");
 
@@ -3696,6 +3736,8 @@
                                     addedCount > 0;
 
                                 if (canInsertInPlace) {
+                                    newAddedClones.sort((a, b) => getCardSequence(a) - getCardSequence(b));
+                                    const prevHoveredCard = hoveredCardIndex >= 0 ? trackCards[hoveredCardIndex] : null;
                                     const savedAnchor = !wasLockedAtStart ? getFirstVisibleCardAnchor() : null;
                                     currentFiltered = masterCards.slice();
 
@@ -3714,6 +3756,15 @@
                                     }
 
                                     rebuildCardsByKeyMap();
+                                    if (prevHoveredCard) {
+                                        const nextHoveredIdx = Number(prevHoveredCard.dataset.trackIdx);
+                                        hoveredCardIndex = !isNaN(nextHoveredIdx) && trackCards[nextHoveredIdx] === prevHoveredCard
+                                            ? nextHoveredIdx
+                                            : trackCards.indexOf(prevHoveredCard);
+                                        if (hoveredCardIndex === -1) {
+                                            track.classList.remove("is-hovering-card");
+                                        }
+                                    }
                                     initialFirstCardIndex = isDesktopInfinite ? activeFilteredCount : 0;
 
                                     // Keep the Set 0 tail immediately left of 01 eager so wrap boundary stays ready
@@ -3825,7 +3876,11 @@
             const hasPendingPagination = !cachedPaginationState.complete && Boolean(scope.querySelector(".w-pagination-next[href]"));
 
             const reveal = () => {
-                if (isGalleryRevealed) return;
+                if (signal.aborted || isGalleryRevealed) return;
+                if (projectsRevealSafetyTimer) {
+                    clearTimeout(projectsRevealSafetyTimer);
+                    projectsRevealSafetyTimer = null;
+                }
                 if (!isMobileLayout()) {
                     measureDesktopMetrics({ preserveAnchor: false, forceInitialReset: true });
                     const restored = getRestoredScrollPos();
@@ -3901,7 +3956,7 @@
                 const decodeTasks = getInitialDecodeTasks();
                 if (decodeTasks.length) {
                     Promise.allSettled(decodeTasks).then(() => {
-                        if (!isMobileLayout() && projectsScope) {
+                        if (!signal.aborted && !isMobileLayout() && projectsScope) {
                             measureDesktopMetrics({ preserveAnchor: true });
                             checkHeaderCollisions();
                         }
@@ -3912,9 +3967,16 @@
 
             if (!isMobileLayout()) {
                 const decodeTasks = getInitialDecodeTasks();
-                const safetyTimer = setTimeout(reveal, 420);
+                if (projectsRevealSafetyTimer) clearTimeout(projectsRevealSafetyTimer);
+                projectsRevealSafetyTimer = setTimeout(() => {
+                    projectsRevealSafetyTimer = null;
+                    reveal();
+                }, 420);
                 Promise.allSettled(decodeTasks).then(() => {
-                    clearTimeout(safetyTimer);
+                    if (projectsRevealSafetyTimer) {
+                        clearTimeout(projectsRevealSafetyTimer);
+                        projectsRevealSafetyTimer = null;
+                    }
                     reveal();
                 });
             } else {
@@ -3986,7 +4048,7 @@
 
         if (document.fonts && document.fonts.ready) {
             document.fonts.ready.then(() => {
-                if (!isMobileLayout() && projectsScope) {
+                if (!signal.aborted && !isMobileLayout() && projectsScope) {
                     measureDesktopMetrics({ preserveAnchor: true });
                 }
             }).catch(() => { });
@@ -4020,6 +4082,11 @@
         if (activeHeaderMarqueeTimeline) {
             try { activeHeaderMarqueeTimeline.kill(); } catch (_) { }
             activeHeaderMarqueeTimeline = null;
+        }
+        if (activeHeaderMarqueeResetTween) {
+            try { activeHeaderMarqueeResetTween.kill(); } catch (_) { }
+            activeHeaderMarqueeResetTween = null;
+            activeHeaderMarqueeResetCard = null;
         }
         activeHeaderMarqueeCard = null;
         if (mobileMainSwiper) {
@@ -4073,6 +4140,18 @@
         if (projectsOverflowTimer) {
             clearTimeout(projectsOverflowTimer);
             projectsOverflowTimer = null;
+        }
+        if (projectsWheelIdleTimer) {
+            clearTimeout(projectsWheelIdleTimer);
+            projectsWheelIdleTimer = null;
+        }
+        if (projectsThumbAspectTimer) {
+            clearTimeout(projectsThumbAspectTimer);
+            projectsThumbAspectTimer = null;
+        }
+        if (projectsRevealSafetyTimer) {
+            clearTimeout(projectsRevealSafetyTimer);
+            projectsRevealSafetyTimer = null;
         }
         if (aspectPersistTimer) {
             clearTimeout(aspectPersistTimer);

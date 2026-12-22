@@ -280,13 +280,15 @@ function initOsmoBoilerplate() {
                     section.classList.add("is-marquee-paused");
                 }
 
-                // Save visual track position of current page before leaving (projects overview only)
+                // Save visual track position only if projects.js hasn't already saved the un-virtualized scrollPos
                 try {
-                    const prjTrack = current.querySelector(".projects-track");
-                    if (prjTrack && prjTrack.style.transform) {
-                        const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
-                        if (match && match[1]) {
-                            sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
+                    if (sessionStorage.getItem("mg_projects_saved_scroll") === null) {
+                        const prjTrack = current.querySelector(".projects-track");
+                        if (prjTrack && prjTrack.style.transform) {
+                            const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
+                            if (match && match[1]) {
+                                sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
+                            }
                         }
                     }
                 } catch (_) { }
@@ -427,13 +429,15 @@ function initOsmoBoilerplate() {
                 section.classList.add("is-marquee-paused");
             }
 
-            // Save visual track position of current page before leaving (projects overview only)
+            // Save visual track position only if projects.js hasn't already saved the un-virtualized scrollPos
             try {
-                const prjTrack = current.querySelector(".projects-track");
-                if (prjTrack && prjTrack.style.transform) {
-                    const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
-                    if (match && match[1]) {
-                        sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
+                if (sessionStorage.getItem("mg_projects_saved_scroll") === null) {
+                    const prjTrack = current.querySelector(".projects-track");
+                    if (prjTrack && prjTrack.style.transform) {
+                        const match = prjTrack.style.transform.match(/translate3d\((-?[\d.]+)px/);
+                        if (match && match[1]) {
+                            sessionStorage.setItem("mg_projects_saved_scroll", String(Math.abs(parseFloat(match[1]))));
+                        }
                     }
                 }
             } catch (_) { }
