@@ -15,8 +15,12 @@
     let resizeMarqueeTimer = null;
     let restoreScrollRaf = null;
     const restoreScrollTimers = [];
+    let mobilePreloadTimer = null;
+    let mobilePreloadIdleId = null;
     let activeShowDesktopPreview = null;
     const indexMarqueeTimelines = [];
+    const decodedImageCache = new Map();
+    const inFlightDecodes = new Map();
 
     const TABLET_PORTRAIT_BREAKPOINT = 1024;
     const isMobileLayout = () => {
@@ -236,6 +240,111 @@
     const BUNNY_STREAM_BASE = "https://vz-ada4eb16-135.b-cdn.net";
     const PREVIEW_FILENAME = "play_480p.mp4";
     const projectMediaCache = new Map();
+
+    const normalizeSrc = (val) => {
+        if (!val) return "";
+        const trimmed = val.trim();
+        return trimmed.startsWith("//") ? "https:" + trimmed : trimmed;
+    };
+
+    const normalizeSrcset = (val) => {
+        if (!val) return "";
+        return val
+            .split(",")
+            .map((entry) => {
+                const parts = entry.trim().split(/\s+/);
+                if (!parts[0]) return "";
+                parts[0] = normalizeSrc(parts[0]);
+                return parts.join(" ");
+            })
+            .filter(Boolean)
+            .join(", ");
+    };
+
+    const getDesktopPreviewSizes = () => "460px";
+    const getMobilePreviewSizes = () => `${Math.max(320, Math.round(window.innerWidth * 0.8))}px`;
+
+    const buildImageSpec = (media, isMobile) => {
+        if (!media) return null;
+        const url = normalizeSrc(media.poster || media.imgSrc);
+        if (!url) return null;
+        const matchesImg = Boolean(media.imgSrc && url === normalizeSrc(media.imgSrc));
+        const srcset = matchesImg ? (media.srcset || "") : "";
+        const sizes = srcset ? (isMobile ? getMobilePreviewSizes() : getDesktopPreviewSizes()) : "";
+        const key = srcset ? `${url}|${srcset}|${sizes}` : url;
+        return { url, srcset, sizes, key };
+    };
+
+    const applyImgSpec = (imgEl, spec) => {
+        if (!imgEl || !spec) return;
+        if (imgEl.dataset.mgSpecKey === spec.key && imgEl.complete && imgEl.naturalWidth > 0) {
+            return;
+        }
+        if (spec.srcset) {
+            if (spec.sizes) imgEl.sizes = spec.sizes;
+            imgEl.srcset = spec.srcset;
+        } else {
+            imgEl.removeAttribute("srcset");
+            imgEl.removeAttribute("sizes");
+        }
+        imgEl.src = spec.url;
+        imgEl.dataset.mgSpecKey = spec.key;
+    };
+
+    const preloadAndDecodeImage = (spec) => {
+        if (!spec || !spec.url) return Promise.resolve(null);
+        const cached = decodedImageCache.get(spec.key);
+        if (cached) return Promise.resolve(cached);
+
+        const existing = inFlightDecodes.get(spec.key);
+        if (existing) return existing;
+
+        const promise = new Promise((resolve) => {
+            const img = new Image();
+            img.decoding = "async";
+            if (spec.sizes) img.sizes = spec.sizes;
+            if (spec.srcset) img.srcset = spec.srcset;
+            img.src = spec.url;
+
+            let settled = false;
+            const finish = (ok) => {
+                if (settled) return;
+                settled = true;
+                inFlightDecodes.delete(spec.key);
+                if (ok && img.naturalWidth > 0) {
+                    const entry = {
+                        ok: true,
+                        natW: img.naturalWidth,
+                        natH: img.naturalHeight,
+                        currentSrc: img.currentSrc || spec.url,
+                    };
+                    decodedImageCache.set(spec.key, entry);
+                    resolve(entry);
+                } else {
+                    resolve(null);
+                }
+            };
+
+            if (typeof img.decode === "function") {
+                img.decode().then(() => finish(true)).catch(() => {
+                    if (img.complete && img.naturalWidth > 0) {
+                        finish(true);
+                    } else {
+                        img.addEventListener("load", () => finish(true), { once: true });
+                        img.addEventListener("error", () => finish(false), { once: true });
+                    }
+                });
+            } else if (img.complete && img.naturalWidth > 0) {
+                finish(true);
+            } else {
+                img.addEventListener("load", () => finish(true), { once: true });
+                img.addEventListener("error", () => finish(false), { once: true });
+            }
+        });
+
+        inFlightDecodes.set(spec.key, promise);
+        return promise;
+    };
 
     const padTwoDigits = (val) => {
         if (val === undefined || val === null) return "";
@@ -644,11 +753,20 @@
                         imgEl?.getAttribute("src") ||
                         imgEl?.getAttribute("data-src") || "";
 
-                    if (!imgSrc && imgEl?.getAttribute("srcset")) {
-                        imgSrc = imgEl.getAttribute("srcset").split(",")[0].trim().split(" ")[0];
+                    const rawSrcset = imgEl?.getAttribute("srcset") || "";
+                    const srcset = imgSrc && imgEl?.getAttribute("src") ? normalizeSrcset(rawSrcset) : "";
+
+                    if (!imgSrc && rawSrcset) {
+                        const candidates = rawSrcset.split(",").map((s) => s.trim().split(/\s+/)[0]).filter(Boolean);
+                        imgSrc = candidates[candidates.length - 1] || candidates[0] || "";
                     }
 
-                    if (imgSrc.startsWith("//")) imgSrc = "https:" + imgSrc;
+                    imgSrc = normalizeSrc(imgSrc);
+
+                    const natWAttr = parseInt(imgEl?.getAttribute("width") || "0", 10);
+                    const natHAttr = parseInt(imgEl?.getAttribute("height") || "0", 10);
+                    const natW = natWAttr > 0 ? natWAttr : 0;
+                    const natH = natHAttr > 0 ? natHAttr : 0;
 
                     const videoId = findVideoIdInItem(item);
                     const poster = imgSrc || (videoId ? getBunnyThumbnailUrl(videoId) : "");
@@ -658,6 +776,9 @@
                         label,
                         idx,
                         imgSrc,
+                        srcset,
+                        natW,
+                        natH,
                         videoId,
                         poster,
                     });
@@ -667,12 +788,18 @@
             // Fallback: If no nested items found, check for a single cover image
             if (!mediaItems.length) {
                 const fallbackImg = row.querySelector("img");
-                const imgSrc = fallbackImg?.getAttribute("src") || fallbackImg?.currentSrc || "";
+                const imgSrc = normalizeSrc(fallbackImg?.getAttribute("src") || fallbackImg?.currentSrc || "");
+                const srcset = normalizeSrcset(fallbackImg?.getAttribute("srcset") || "");
+                const natWAttr = parseInt(fallbackImg?.getAttribute("width") || "0", 10);
+                const natHAttr = parseInt(fallbackImg?.getAttribute("height") || "0", 10);
                 if (imgSrc) {
                     mediaItems.push({
                         label: `${projectNum}-01`,
                         idx: 0,
                         imgSrc,
+                        srcset,
+                        natW: natWAttr > 0 ? natWAttr : 0,
+                        natH: natHAttr > 0 ? natHAttr : 0,
                         videoId: "",
                         poster: imgSrc,
                     });
@@ -737,19 +864,42 @@
         // ----------------------------------------------------
         // DESKTOP PREVIEW CONTROLLER
         // ----------------------------------------------------
+        let desktopPreviewReqId = 0;
         const showDesktopPreview = (media, slug) => {
             if (!previewStage || isMobileLayout() || window.__mgIsTransitioning) return;
 
+            const reqId = ++desktopPreviewReqId;
             if (slug) previewStage.dataset.currentSlug = slug;
             if (media && media.idx !== undefined) previewStage.dataset.currentIdx = String(media.idx);
 
-            // 1. Always display the thumbnail/poster image first
-            const posterSrc = media.poster || media.imgSrc;
-            if (previewImg && posterSrc) {
-                previewImg.removeAttribute("srcset");
-                previewImg.removeAttribute("sizes");
-                previewImg.src = posterSrc;
+            // 1. Decode-gate the thumbnail/poster image using right-sized srcset
+            const spec = buildImageSpec(media, false);
+            const cachedEntry = spec ? decodedImageCache.get(spec.key) : null;
+            if (previewImg && spec) {
                 previewImg.style.display = "block";
+                if (cachedEntry) {
+                    applyImgSpec(previewImg, spec);
+                    previewImg.style.opacity = "1";
+                    if (!media.natW && cachedEntry.natW) media.natW = cachedEntry.natW;
+                    if (!media.natH && cachedEntry.natH) media.natH = cachedEntry.natH;
+                } else if (previewImg.dataset.mgSpecKey !== spec.key || !previewImg.complete || !previewImg.naturalWidth) {
+                    previewImg.style.opacity = "0";
+                    preloadAndDecodeImage(spec).then((entry) => {
+                        if (signal.aborted || reqId !== desktopPreviewReqId || !previewStage.classList.contains("is-visible")) return;
+                        if (entry) {
+                            if (!media.natW && entry.natW) media.natW = entry.natW;
+                            if (!media.natH && entry.natH) media.natH = entry.natH;
+                            applyImgSpec(previewImg, spec);
+                            previewImg.style.opacity = "1";
+                            if (previewVideoEl && media.videoId && previewVideoEl.dataset.currentId === media.videoId) {
+                                previewVideoEl.poster = entry.currentSrc;
+                            }
+                        } else {
+                            applyImgSpec(previewImg, spec);
+                            previewImg.style.opacity = "1";
+                        }
+                    });
+                }
             }
 
             // 2. Load and play video if this media is a motion item
@@ -758,7 +908,11 @@
                 if (previewVideoEl) {
                     if (previewVideoEl.dataset.currentId !== media.videoId) {
                         previewVideoEl.dataset.currentId = media.videoId;
-                        if (posterSrc) previewVideoEl.poster = posterSrc;
+                        if (cachedEntry) {
+                            previewVideoEl.poster = cachedEntry.currentSrc;
+                        } else {
+                            previewVideoEl.removeAttribute("poster");
+                        }
                         previewVideoEl.src = videoSrc;
 
                         // Fallback chain for video variants
@@ -807,6 +961,7 @@
 
         const hideDesktopPreview = () => {
             if (!previewStage) return;
+            desktopPreviewReqId++;
             previewStage.classList.remove("is-visible");
             delete previewStage.dataset.currentSlug;
             delete previewStage.dataset.currentIdx;
@@ -829,10 +984,13 @@
         // ----------------------------------------------------
         // MOBILE ACCORDION & MEDIA SWITCHER
         // ----------------------------------------------------
-        const selectMobileMedia = (row, media) => {
+        const selectMobileMedia = (row, media, options = {}) => {
             if (!row || !media) return;
             const mobileMediaBox = row.querySelector(".index-mobile-media-box");
             if (!mobileMediaBox) return;
+
+            const { onReady = null } = options;
+            const reqId = (row._mobileMediaReqId = (row._mobileMediaReqId || 0) + 1);
 
             const mobileImg = mobileMediaBox.querySelector(".index-mobile-img");
             const mobileVideoEmbed = mobileMediaBox.querySelector(".index-mobile-video-embed, .index-preview-video-embed, .w-embed");
@@ -857,116 +1015,185 @@
                 mobileVideoEmbed.appendChild(mobileVideoEl);
             }
 
-            // 1. Always display thumbnail/poster immediately
-            const posterSrc = media.poster || media.imgSrc;
-            if (mobileImg && posterSrc) {
-                mobileImg.removeAttribute("srcset");
-                mobileImg.removeAttribute("sizes");
-                mobileImg.src = posterSrc;
-                mobileImg.style.display = "block";
-                mobileImg.style.opacity = "1";
-                mobileImg.style.visibility = "visible";
-            }
-
-            // 2. Play 480p video if motion item
-            if (media.videoId) {
-                const videoSrc = getBunny480pUrl(media.videoId);
-                if (mobileVideoEl) {
-                    if (mobileVideoEl.dataset.currentId !== media.videoId) {
-                        mobileVideoEl.dataset.currentId = media.videoId;
-                        if (posterSrc) mobileVideoEl.poster = posterSrc;
-                        mobileVideoEl.muted = true;
-                        mobileVideoEl.defaultMuted = true;
-                        mobileVideoEl.setAttribute("muted", "");
-                        mobileVideoEl.src = videoSrc;
-
-                        const fallbacks = fallbackVideoUrls(media.videoId);
-                        let attemptIndex = 0;
-                        mobileVideoEl.onerror = () => {
-                            if (signal.aborted || !mobileVideoEl.getAttribute("src") || mobileVideoEl.dataset.currentId !== media.videoId) return;
-                            if (window.__mgIsTransitioning || !row.classList.contains("is-expanded")) return;
-                            attemptIndex++;
-                            if (attemptIndex < fallbacks.length) {
-                                mobileVideoEl.src = fallbacks[attemptIndex];
-                                mobileVideoEl.load();
-                                const p = mobileVideoEl.play();
-                                if (p && typeof p.catch === "function") p.catch(() => { });
-                            }
-                        };
-
-                        mobileVideoEl.load();
-                    }
-
-                    if (mobileVideoEmbed) {
-                        mobileVideoEmbed.style.display = "block";
-                    }
-
-                    const tryPlay = () => {
-                        if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
-                        const playPromise = mobileVideoEl.play();
-                        if (playPromise && typeof playPromise.catch === "function") {
-                            playPromise.catch(() => {
-                                const onCanPlay = () => {
-                                    mobileVideoEl.removeEventListener("canplay", onCanPlay);
-                                    mobileVideoEl.removeEventListener("loadeddata", onCanPlay);
-                                    if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
-                                    mobileVideoEl.play().catch(() => { });
-                                };
-                                mobileVideoEl.addEventListener("canplay", onCanPlay, { once: true, signal });
-                                mobileVideoEl.addEventListener("loadeddata", onCanPlay, { once: true, signal });
-                            });
-                        }
-                    };
-
-                    if (window.__mgIsTransitioning) {
-                        window.addEventListener("mg-transition-complete", tryPlay, { once: true, signal });
-                    } else {
-                        tryPlay();
-                    }
-
-                    activeMobileVideo = mobileVideoEl;
-                }
-            } else {
-                if (mobileVideoEl) {
-                    try {
-                        mobileVideoEl.pause();
-                        mobileVideoEl.removeAttribute("src");
-                        delete mobileVideoEl.dataset.currentId;
-                        mobileVideoEl.load();
-                    } catch (_) { }
-                }
-                if (mobileVideoEmbed) {
-                    mobileVideoEmbed.style.display = "none";
-                }
-            }
-
-            // Update active state on mobile buttons
+            // Update active state on mobile buttons immediately for crisp tap feedback
             const mobileBtns = row.querySelectorAll(".index-media-mobile .index-media-item");
             mobileBtns.forEach((btn) => {
                 const bIdx = parseInt(btn.getAttribute("data-media-idx") || "-1", 10);
                 btn.classList.toggle("is-active", bIdx === media.idx);
             });
+
+            const startMobileVideo = (posterUrl) => {
+                if (signal.aborted || reqId !== row._mobileMediaReqId || !row.classList.contains("is-expanded")) return;
+                if (media.videoId) {
+                    const videoSrc = getBunny480pUrl(media.videoId);
+                    if (mobileVideoEl) {
+                        if (mobileVideoEl.dataset.currentId !== media.videoId) {
+                            mobileVideoEl.dataset.currentId = media.videoId;
+                            if (posterUrl) {
+                                mobileVideoEl.poster = posterUrl;
+                            } else {
+                                mobileVideoEl.removeAttribute("poster");
+                            }
+                            mobileVideoEl.muted = true;
+                            mobileVideoEl.defaultMuted = true;
+                            mobileVideoEl.setAttribute("muted", "");
+                            mobileVideoEl.src = videoSrc;
+
+                            const fallbacks = fallbackVideoUrls(media.videoId);
+                            let attemptIndex = 0;
+                            mobileVideoEl.onerror = () => {
+                                if (signal.aborted || !mobileVideoEl.getAttribute("src") || mobileVideoEl.dataset.currentId !== media.videoId) return;
+                                if (window.__mgIsTransitioning || !row.classList.contains("is-expanded")) return;
+                                attemptIndex++;
+                                if (attemptIndex < fallbacks.length) {
+                                    mobileVideoEl.src = fallbacks[attemptIndex];
+                                    mobileVideoEl.load();
+                                    const p = mobileVideoEl.play();
+                                    if (p && typeof p.catch === "function") p.catch(() => { });
+                                }
+                            };
+
+                            mobileVideoEl.load();
+                        }
+
+                        if (mobileVideoEmbed) {
+                            mobileVideoEmbed.style.display = "block";
+                        }
+
+                        const tryPlay = () => {
+                            if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
+                            const playPromise = mobileVideoEl.play();
+                            if (playPromise && typeof playPromise.catch === "function") {
+                                playPromise.catch(() => {
+                                    const onCanPlay = () => {
+                                        mobileVideoEl.removeEventListener("canplay", onCanPlay);
+                                        mobileVideoEl.removeEventListener("loadeddata", onCanPlay);
+                                        if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
+                                        mobileVideoEl.play().catch(() => { });
+                                    };
+                                    mobileVideoEl.addEventListener("canplay", onCanPlay, { once: true, signal });
+                                    mobileVideoEl.addEventListener("loadeddata", onCanPlay, { once: true, signal });
+                                });
+                            }
+                        };
+
+                        if (window.__mgIsTransitioning) {
+                            window.addEventListener("mg-transition-complete", tryPlay, { once: true, signal });
+                        } else {
+                            tryPlay();
+                        }
+
+                        activeMobileVideo = mobileVideoEl;
+                    }
+                } else {
+                    if (mobileVideoEl) {
+                        try {
+                            mobileVideoEl.pause();
+                            mobileVideoEl.removeAttribute("src");
+                            delete mobileVideoEl.dataset.currentId;
+                            mobileVideoEl.removeAttribute("poster");
+                            mobileVideoEl.load();
+                        } catch (_) { }
+                    }
+                    if (mobileVideoEmbed) {
+                        mobileVideoEmbed.style.display = "none";
+                    }
+                }
+            };
+
+            const spec = buildImageSpec(media, true);
+            if (!mobileImg || !spec) {
+                startMobileVideo("");
+                if (typeof onReady === "function") onReady();
+                return;
+            }
+
+            const cachedEntry = decodedImageCache.get(spec.key);
+            const knownW = (cachedEntry && cachedEntry.natW) || media.natW || 0;
+            const knownH = (cachedEntry && cachedEntry.natH) || media.natH || 0;
+
+            // Already displaying the exact same decoded image (e.g. post-hydration re-sync)
+            if (mobileImg.dataset.mgSpecKey === spec.key && mobileImg.complete && mobileImg.naturalWidth > 0) {
+                mobileImg.style.display = "block";
+                mobileImg.style.opacity = "1";
+                mobileImg.style.visibility = "visible";
+                mobileMediaBox.style.aspectRatio = "";
+                mobileMediaBox.style.minHeight = "";
+                startMobileVideo(mobileImg.currentSrc || spec.url);
+                if (typeof onReady === "function") onReady();
+                return;
+            }
+
+            // If cached & decoded in memory, swap immediately with zero jump or flash
+            if (cachedEntry) {
+                if (!media.natW && cachedEntry.natW) media.natW = cachedEntry.natW;
+                if (!media.natH && cachedEntry.natH) media.natH = cachedEntry.natH;
+                applyImgSpec(mobileImg, spec);
+                mobileImg.style.display = "block";
+                mobileImg.style.opacity = "1";
+                mobileImg.style.visibility = "visible";
+                mobileMediaBox.style.aspectRatio = "";
+                mobileMediaBox.style.minHeight = "";
+                startMobileVideo(cachedEntry.currentSrc);
+                if (typeof onReady === "function") onReady();
+                return;
+            }
+
+            // Cold image: hold current box height or reserve known aspect ratio so siblings don't jump
+            const currentBoxH = mobileMediaBox.offsetHeight;
+            if (knownW > 0 && knownH > 0) {
+                mobileMediaBox.style.aspectRatio = `${knownW} / ${knownH}`;
+                mobileMediaBox.style.minHeight = "";
+            } else if (currentBoxH > 0) {
+                mobileMediaBox.style.minHeight = `${currentBoxH}px`;
+            }
+
+            mobileImg.style.display = "block";
+            mobileImg.style.opacity = "0";
+            mobileImg.style.visibility = "visible";
+
+            let readyCalled = false;
+            let readyTimer = null;
+            const callOnReady = () => {
+                if (readyCalled || signal.aborted || reqId !== row._mobileMediaReqId || !row.classList.contains("is-expanded")) return;
+                readyCalled = true;
+                if (readyTimer) {
+                    clearTimeout(readyTimer);
+                    readyTimer = null;
+                }
+                if (typeof onReady === "function") onReady();
+            };
+
+            // When opening a row with known aspect ratio, animate immediately; otherwise wait briefly for decode
+            if (typeof onReady === "function") {
+                if (knownW > 0 && knownH > 0) {
+                    callOnReady();
+                } else {
+                    readyTimer = setTimeout(callOnReady, 350);
+                }
+            }
+
+            preloadAndDecodeImage(spec).then((entry) => {
+                if (signal.aborted || reqId !== row._mobileMediaReqId || !row.classList.contains("is-expanded")) {
+                    if (readyTimer) clearTimeout(readyTimer);
+                    return;
+                }
+                if (entry) {
+                    if (!media.natW && entry.natW) media.natW = entry.natW;
+                    if (!media.natH && entry.natH) media.natH = entry.natH;
+                }
+                applyImgSpec(mobileImg, spec);
+                mobileImg.style.opacity = "1";
+                mobileMediaBox.style.aspectRatio = "";
+                mobileMediaBox.style.minHeight = "";
+                startMobileVideo(entry ? entry.currentSrc : spec.url);
+                callOnReady();
+            });
         };
 
-        const expandRow = (row) => {
-            if (activeMobileRow && activeMobileRow !== row) {
-                collapseRow(activeMobileRow);
-            }
-
-            activeMobileRow = row;
-            row.classList.add("is-expanded");
-            list.classList.add("has-active-mobile");
-            startRowMarquee(row);
-
+        const animateDrawerOpen = (row) => {
             const drawer = row.querySelector(".index-row-drawer");
-            if (!drawer) return;
-
-            const mediaItems = row._mediaItems || [];
-            if (mediaItems.length) {
-                selectMobileMedia(row, mediaItems[0]);
-            }
-
-            // GSAP Smooth Accordion Expansion
+            if (!drawer || !row.classList.contains("is-expanded")) return;
             if (typeof gsap !== "undefined") {
                 gsap.killTweensOf(drawer);
                 gsap.fromTo(
@@ -986,8 +1213,32 @@
             }
         };
 
+        const expandRow = (row) => {
+            if (activeMobileRow && activeMobileRow !== row) {
+                collapseRow(activeMobileRow);
+            }
+
+            activeMobileRow = row;
+            row.classList.add("is-expanded");
+            list.classList.add("has-active-mobile");
+            startRowMarquee(row);
+
+            const drawer = row.querySelector(".index-row-drawer");
+            if (!drawer) return;
+
+            const mediaItems = row._mediaItems || [];
+            if (mediaItems.length) {
+                selectMobileMedia(row, mediaItems[0], {
+                    onReady: () => animateDrawerOpen(row),
+                });
+            } else {
+                animateDrawerOpen(row);
+            }
+        };
+
         const collapseRow = (row) => {
             if (!row) return;
+            row._mobileMediaReqId = (row._mobileMediaReqId || 0) + 1;
             row.classList.remove("is-expanded");
             stopRowMarquee(row);
 
@@ -1011,6 +1262,12 @@
                 }
             }
 
+            const mobileMediaBox = drawer ? drawer.querySelector(".index-mobile-media-box") : null;
+            if (mobileMediaBox) {
+                mobileMediaBox.style.aspectRatio = "";
+                mobileMediaBox.style.minHeight = "";
+            }
+
             // Clean up any playing video in mobile drawer
             const mobileVideo = drawer ? drawer.querySelector("video") : null;
             if (mobileVideo) {
@@ -1018,6 +1275,7 @@
                     mobileVideo.pause();
                     mobileVideo.removeAttribute("src");
                     delete mobileVideo.dataset.currentId;
+                    mobileVideo.removeAttribute("poster");
                     mobileVideo.load();
                 } catch (_) { }
             }
@@ -1175,11 +1433,17 @@
                         const img = slide.querySelector(".main-media-img, .thumb-img, img");
                         const video = slide.querySelector("video");
                         let imgSrc = img?.getAttribute("src") || img?.getAttribute("data-src") || "";
-                        if (!imgSrc && img?.getAttribute("srcset")) {
-                            imgSrc = img.getAttribute("srcset").split(",")[0].trim().split(" ")[0];
+                        const rawSrcset = img?.getAttribute("srcset") || "";
+                        const srcset = imgSrc && img?.getAttribute("src") ? normalizeSrcset(rawSrcset) : "";
+                        if (!imgSrc && rawSrcset) {
+                            const candidates = rawSrcset.split(",").map((s) => s.trim().split(/\s+/)[0]).filter(Boolean);
+                            imgSrc = candidates[candidates.length - 1] || candidates[0] || "";
                         }
-                        const posterAttr = img?.getAttribute("poster") || video?.getAttribute("poster") || "";
-                        if (imgSrc.startsWith("//")) imgSrc = "https:" + imgSrc;
+                        const posterAttr = normalizeSrc(img?.getAttribute("poster") || video?.getAttribute("poster") || "");
+                        imgSrc = normalizeSrc(imgSrc);
+
+                        const natWAttr = parseInt(img?.getAttribute("width") || "0", 10);
+                        const natHAttr = parseInt(img?.getAttribute("height") || "0", 10);
 
                         const videoId = findVideoIdInItem(slide);
                         const poster = imgSrc || posterAttr || (videoId ? getBunnyThumbnailUrl(videoId) : "");
@@ -1188,6 +1452,9 @@
                             label: `${projectNum}-${padTwoDigits(idx + 1)}`,
                             idx,
                             imgSrc: imgSrc || posterAttr,
+                            srcset,
+                            natW: natWAttr > 0 ? natWAttr : 0,
+                            natH: natHAttr > 0 ? natHAttr : 0,
                             videoId,
                             poster,
                         };
@@ -1537,6 +1804,64 @@
         restoreStateIfAvailable();
         fetchRemainingIndexPages();
 
+        // ----------------------------------------------------
+        // MOBILE IDLE PRELOAD: FIRST (-01) IMAGE OF EACH ROW
+        // Uses right-sized srcset + low concurrency so it stays light
+        // ----------------------------------------------------
+        const scheduleMobileFirstImagePreload = () => {
+            if (!isMobileLayout() || signal.aborted) return;
+            if (navigator.connection && navigator.connection.saveData) return;
+            if (mobilePreloadTimer || mobilePreloadIdleId !== null) return;
+
+            const runPreload = () => {
+                mobilePreloadTimer = null;
+                mobilePreloadIdleId = null;
+                if (signal.aborted || !isMobileLayout() || window.__mgIsTransitioning) return;
+
+                const queue = rows
+                    .map((r) => (r._mediaItems && r._mediaItems[0]) || null)
+                    .filter(Boolean);
+                let active = 0;
+                const MAX_CONCURRENCY = 2;
+
+                const pump = () => {
+                    if (signal.aborted || !isMobileLayout()) return;
+                    while (active < MAX_CONCURRENCY && queue.length > 0) {
+                        const media = queue.shift();
+                        const spec = buildImageSpec(media, true);
+                        if (!spec || decodedImageCache.has(spec.key)) continue;
+                        active++;
+                        preloadAndDecodeImage(spec)
+                            .then((entry) => {
+                                if (entry) {
+                                    if (!media.natW && entry.natW) media.natW = entry.natW;
+                                    if (!media.natH && entry.natH) media.natH = entry.natH;
+                                }
+                            })
+                            .finally(() => {
+                                active = Math.max(0, active - 1);
+                                pump();
+                            });
+                    }
+                };
+                pump();
+            };
+
+            mobilePreloadTimer = setTimeout(() => {
+                mobilePreloadTimer = null;
+                if (signal.aborted || !isMobileLayout()) return;
+                if (typeof window.requestIdleCallback === "function") {
+                    mobilePreloadIdleId = window.requestIdleCallback(runPreload, { timeout: 2500 });
+                } else {
+                    runPreload();
+                }
+            }, 600);
+        };
+
+        if (isMobileLayout() && !window.__mgIsTransitioning) {
+            scheduleMobileFirstImagePreload();
+        }
+
         // Window resize handler: collapse mobile drawer if transitioning to desktop, or clean desktop hover if transitioning to mobile
         window.addEventListener("resize", () => {
             if (isMobileLayout()) {
@@ -1568,12 +1893,15 @@
         // Transition completion: ensure active mobile media preview or hovered desktop row is fully activated
         window.addEventListener("mg-transition-complete", (e) => {
             if (e.detail?.namespace === "index" || !e.detail?.namespace) {
-                if (isMobileLayout() && activeMobileRow) {
-                    const currentMedia = activeMobileRow._mediaItems || [];
-                    const activeBtn = activeMobileRow.querySelector(".index-media-mobile .index-media-item.is-active");
-                    const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
-                    if (currentMedia.length && currentMedia[aIdx]) {
-                        selectMobileMedia(activeMobileRow, currentMedia[aIdx]);
+                if (isMobileLayout()) {
+                    scheduleMobileFirstImagePreload();
+                    if (activeMobileRow) {
+                        const currentMedia = activeMobileRow._mediaItems || [];
+                        const activeBtn = activeMobileRow.querySelector(".index-media-mobile .index-media-item.is-active");
+                        const aIdx = activeBtn ? parseInt(activeBtn.getAttribute("data-media-idx") || "0", 10) : 0;
+                        if (currentMedia.length && currentMedia[aIdx]) {
+                            selectMobileMedia(activeMobileRow, currentMedia[aIdx]);
+                        }
                     }
                 } else if (!isMobileLayout() && !isAppearAnimating) {
                     const hoveredRow = list.querySelector(".index-row:hover");
@@ -1638,6 +1966,16 @@
         }
         while (restoreScrollTimers.length) {
             clearTimeout(restoreScrollTimers.pop());
+        }
+        if (mobilePreloadTimer) {
+            clearTimeout(mobilePreloadTimer);
+            mobilePreloadTimer = null;
+        }
+        if (mobilePreloadIdleId !== null) {
+            if (typeof window.cancelIdleCallback === "function") {
+                try { window.cancelIdleCallback(mobilePreloadIdleId); } catch (_) { }
+            }
+            mobilePreloadIdleId = null;
         }
         activeShowDesktopPreview = null;
 
