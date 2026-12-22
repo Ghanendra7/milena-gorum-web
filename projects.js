@@ -843,6 +843,7 @@
         let renderedTrackPos = null;
         let lastPreloadScrollPos = -999999;
         let lastVideoSyncScrollPos = -999999;
+        let lastVideoSyncTime = 0;
         let needsPostCoastVideoSync = false;
         let isCoveringRebuildScheduled = false;
         let cachedTrackGap = null;
@@ -1476,9 +1477,10 @@
         const VIDEO_AUTOPLAY_DELAY_MS = 750;
         const MOBILE_VIDEO_DELAY_MS = 160;
         const DESKTOP_VIDEO_BUFFER_PX = 150;
+        const DESKTOP_SCROLL_SYNC_INTERVAL_MS = 120;
 
         const scheduleDesktopVideoSync = (delayMs = 80) => {
-            if (!shouldAutoplayGalleryVideos) return;
+            if (!shouldAutoplayGalleryVideos || signal.aborted) return;
             if (projectsVideoSyncTimer) {
                 clearTimeout(projectsVideoSyncTimer);
                 projectsVideoSyncTimer = null;
@@ -1489,6 +1491,7 @@
             }
             projectsVideoSyncTimer = setTimeout(() => {
                 projectsVideoSyncTimer = null;
+                if (signal.aborted) return;
                 manageDesktopVideos();
             }, delayMs);
         };
@@ -1501,10 +1504,7 @@
                 window.__mgEnteringFromHome ||
                 (section && section.classList.contains("is-marquee-paused")) ||
                 isZoomAnimating ||
-                isHolding ||
-                isDragging ||
-                isWheelActive ||
-                isWheelCoasting
+                isHolding
             );
         };
 
@@ -1525,6 +1525,7 @@
             if (!shouldAutoplayGalleryVideos) return;
             if (isDesktopVideoSyncBlocked()) return;
             if (!trackCards.length || !cachedCardMetrics.length) return;
+            lastVideoSyncTime = performance.now();
 
             const viewportW = window.innerWidth || document.documentElement.clientWidth || 1440;
             const viewportCenter = viewportW * 0.5;
@@ -2731,14 +2732,28 @@
                     shouldAutoplayGalleryVideos &&
                     isGalleryRevealed
                 ) {
+                    const scrolledEnough = Math.abs(scrollPos - lastVideoSyncScrollPos) > 48;
                     if (isDesktopVideoSyncBlocked()) {
-                        if (Math.abs(scrollPos - lastVideoSyncScrollPos) > 48) {
+                        if (scrolledEnough) {
                             needsPostCoastVideoSync = true;
                         }
-                    } else if (needsPostCoastVideoSync || Math.abs(scrollPos - lastVideoSyncScrollPos) > 48) {
-                        needsPostCoastVideoSync = false;
-                        lastVideoSyncScrollPos = scrollPos;
-                        scheduleDesktopVideoSync(80);
+                    } else if (needsPostCoastVideoSync || scrolledEnough) {
+                        const isActivelyScrolling = isWheelActive || isWheelCoasting || isDragging;
+                        if (isActivelyScrolling) {
+                            // Throttle (not debounce) during continuous scrolling so videos start live
+                            if (now - lastVideoSyncTime >= DESKTOP_SCROLL_SYNC_INTERVAL_MS) {
+                                needsPostCoastVideoSync = false;
+                                lastVideoSyncScrollPos = scrollPos;
+                                manageDesktopVideos();
+                            } else if (!projectsVideoSyncTimer) {
+                                const waitMs = Math.max(16, DESKTOP_SCROLL_SYNC_INTERVAL_MS - (now - lastVideoSyncTime));
+                                scheduleDesktopVideoSync(waitMs);
+                            }
+                        } else {
+                            needsPostCoastVideoSync = false;
+                            lastVideoSyncScrollPos = scrollPos;
+                            scheduleDesktopVideoSync(80);
+                        }
                     }
                 }
             }
