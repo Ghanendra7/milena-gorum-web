@@ -1848,12 +1848,19 @@
 
         // ----------------------------------------------------
         // ROW-SCOPED & IDLE FIRST-IMAGE PRELOADERS
-        // - Preloads -01 image of each row on idle (desktop: 460px, mobile: 154px/219px)
-        // - Preloads 02, 03... only for the row currently hovered or expanded
+        // - Priority 1: preload -01 image of every row (desktop: 460px, mobile: 154px/219px)
+        // - Priority 2: once -01 finishes, preload 02, 03... for the hovered/expanded row
         // ----------------------------------------------------
+        let firstImagesPreloadDone = false;
+        let pendingRowPreload = null;
+
         const preloadRowMedia = (row) => {
             if (!row || signal.aborted) return;
             if (navigator.connection && navigator.connection.saveData) return;
+            if (!firstImagesPreloadDone) {
+                pendingRowPreload = row;
+                return;
+            }
             const items = row._mediaItems || [];
             if (items.length <= 1) return;
 
@@ -1946,6 +1953,14 @@
                     }
                     if (!startedHydration && (doneCount >= HYDRATE_AFTER_FIRST_N || (queue.length === 0 && active === 0))) {
                         kickOffBackgroundHydration();
+                    }
+                    if (!firstImagesPreloadDone && queue.length === 0 && active === 0) {
+                        firstImagesPreloadDone = true;
+                        if (pendingRowPreload) {
+                            const nextRow = pendingRowPreload;
+                            pendingRowPreload = null;
+                            preloadRowMedia(nextRow);
+                        }
                     }
                 };
                 pump();
