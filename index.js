@@ -745,6 +745,8 @@
                         const fallbacks = fallbackVideoUrls(media.videoId);
                         let attemptIndex = 0;
                         previewVideoEl.onerror = () => {
+                            if (signal.aborted || !previewVideoEl.getAttribute("src") || previewVideoEl.dataset.currentId !== media.videoId) return;
+                            if (window.__mgIsTransitioning || !previewStage || !previewStage.classList.contains("is-visible")) return;
                             attemptIndex++;
                             if (attemptIndex < fallbacks.length) {
                                 previewVideoEl.src = fallbacks[attemptIndex];
@@ -859,6 +861,8 @@
                         const fallbacks = fallbackVideoUrls(media.videoId);
                         let attemptIndex = 0;
                         mobileVideoEl.onerror = () => {
+                            if (signal.aborted || !mobileVideoEl.getAttribute("src") || mobileVideoEl.dataset.currentId !== media.videoId) return;
+                            if (window.__mgIsTransitioning || !row.classList.contains("is-expanded")) return;
                             attemptIndex++;
                             if (attemptIndex < fallbacks.length) {
                                 mobileVideoEl.src = fallbacks[attemptIndex];
@@ -876,22 +880,24 @@
                     }
 
                     const tryPlay = () => {
+                        if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
                         const playPromise = mobileVideoEl.play();
                         if (playPromise && typeof playPromise.catch === "function") {
                             playPromise.catch(() => {
                                 const onCanPlay = () => {
                                     mobileVideoEl.removeEventListener("canplay", onCanPlay);
                                     mobileVideoEl.removeEventListener("loadeddata", onCanPlay);
+                                    if (signal.aborted || !row.classList.contains("is-expanded") || mobileVideoEl.dataset.currentId !== media.videoId) return;
                                     mobileVideoEl.play().catch(() => { });
                                 };
-                                mobileVideoEl.addEventListener("canplay", onCanPlay, { once: true });
-                                mobileVideoEl.addEventListener("loadeddata", onCanPlay, { once: true });
+                                mobileVideoEl.addEventListener("canplay", onCanPlay, { once: true, signal });
+                                mobileVideoEl.addEventListener("loadeddata", onCanPlay, { once: true, signal });
                             });
                         }
                     };
 
                     if (window.__mgIsTransitioning) {
-                        window.addEventListener("mg-transition-complete", tryPlay, { once: true });
+                        window.addEventListener("mg-transition-complete", tryPlay, { once: true, signal });
                     } else {
                         tryPlay();
                     }

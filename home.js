@@ -334,17 +334,19 @@
 
       video.addEventListener("playing", () => {
         slide.classList.add("is-video-playing");
-      });
+      }, { signal });
 
       video.addEventListener("timeupdate", () => {
         if (video.currentTime >= MAX_VIDEO_SECONDS) {
           video.currentTime = 0.05;
         }
-      });
+      }, { signal });
 
       const FALLBACK_QUALITIES = ["play_1080p.mp4", "play_720p.mp4", "play_480p.mp4", "play_360p.mp4"];
       video.addEventListener("error", () => {
+        if (signal.aborted) return;
         const currentSrc = video.getAttribute("src") || "";
+        if (!currentSrc) return;
         const currentIdx = FALLBACK_QUALITIES.findIndex((q) => currentSrc.includes(q));
         if (currentIdx === -1 || currentIdx >= FALLBACK_QUALITIES.length - 1) return;
 
@@ -353,13 +355,26 @@
         const metric = slideMetrics.find((item) => item && item.video === video);
         if (metric) metric.videoSrc = nextUrl;
 
+        const isNearScreen = metric
+          ? ((metric.left + currentX + metric.width) > -150 && (metric.left + currentX) < viewportW + 150)
+          : false;
+        const poolIdx = activeVideoPool.findIndex((p) => p && p.video === video);
+        if (!isNearScreen || poolIdx === -1 || window.__mgIsTransitioning) {
+          if (poolIdx !== -1) activeVideoPool.splice(poolIdx, 1);
+          if (!video.paused) video.pause();
+          video.removeAttribute("src");
+          video.load();
+          slide.classList.remove("is-video-playing");
+          return;
+        }
+
         video.src = nextUrl;
         video.load();
         const playPromise = video.play();
         if (playPromise !== undefined) {
           playPromise.catch(() => { });
         }
-      });
+      }, { signal });
     });
 
     function getRestoredCenterSlide() {
@@ -784,21 +799,6 @@
         }
       }
 
-      // If activeVideoPool exceeds MAX_ACTIVE_DECODERS, evict furthest off-screen videos
-      while (activeVideoPool.length > MAX_ACTIVE_DECODERS) {
-        const offScreenIdx = activeVideoPool.findIndex((p) => !activeIndices.includes(p.index));
-        if (offScreenIdx === -1) break;
-        const evicted = activeVideoPool.splice(offScreenIdx, 1)[0];
-        if (evicted && evicted.video) {
-          if (!evicted.video.paused) evicted.video.pause();
-          evicted.video.removeAttribute("src");
-          evicted.video.load();
-          if (evicted.el) {
-            evicted.el.classList.remove("is-video-playing");
-          }
-        }
-      }
-
       // Mount and resume all visible / near-screen videos from where they left off
       activeIndices.forEach((idx) => {
         const m = slideMetrics[idx];
@@ -807,6 +807,21 @@
         const isMounted = activeVideoPool.some((p) => p.index === idx);
 
         if (!isMounted) {
+          // Enforce MAX_ACTIVE_DECODERS before mounting a new video
+          while (activeVideoPool.length >= MAX_ACTIVE_DECODERS) {
+            const offScreenIdx = activeVideoPool.findIndex((p) => !activeIndices.includes(p.index));
+            if (offScreenIdx === -1) break;
+            const evicted = activeVideoPool.splice(offScreenIdx, 1)[0];
+            if (evicted && evicted.video) {
+              if (!evicted.video.paused) evicted.video.pause();
+              evicted.video.removeAttribute("src");
+              evicted.video.load();
+              if (evicted.el) {
+                evicted.el.classList.remove("is-video-playing");
+              }
+            }
+          }
+
           if (m.video.getAttribute("src") !== m.videoSrc) {
             m.video.src = m.videoSrc;
             m.video.load();
