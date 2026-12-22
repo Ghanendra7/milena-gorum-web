@@ -604,12 +604,14 @@
 
             const nestedTags = Array.from(card.querySelectorAll(".card-sub-tag")).map((el) => el.textContent);
             const attrTags = (card.getAttribute("data-subcategories") || "").split(",");
-            const combinedTags = [...nestedTags, ...attrTags];
-
-            card.dataset.normalizedSubs = combinedTags
+            const existingSubs = (card.dataset.normalizedSubs || "").split("|").filter(Boolean);
+            const nextSubs = [...nestedTags, ...attrTags]
                 .map(normalize)
-                .filter(Boolean)
-                .join("|");
+                .filter(Boolean);
+
+            if (nestedTags.length > 0 || !existingSubs.length) {
+                card.dataset.normalizedSubs = Array.from(new Set([...existingSubs, ...nextSubs])).join("|");
+            }
 
             card.dataset.normalizedTypes = parseCardTypes(card.getAttribute("data-type")).join("|");
 
@@ -745,6 +747,7 @@
         resetLinks.forEach((link) => {
             link.addEventListener("click", () => {
                 sessionStorage.removeItem(STORAGE_KEY);
+                if (isMobileLayout() || Math.abs(currentVh - DEFAULT_VH) < 0.05) return;
                 zoomStartVh = currentVh;
                 targetVh = DEFAULT_VH;
                 zoomStartTime = performance.now();
@@ -804,7 +807,7 @@
                     updateZoomUI(targetVh);
                     measureDesktopMetrics({ preserveAnchor: true });
                     if (hoveredCardIndex !== -1 && trackCards[hoveredCardIndex]) {
-                        startHeaderMarquee(trackCards[hoveredCardIndex]);
+                        startHeaderMarquee(trackCards[hoveredCardIndex], true);
                     }
                     scheduleDesktopVideoSync(40);
                 }
@@ -1212,20 +1215,23 @@
             return p;
         };
 
+        const matchesRestoredProject = (el) => {
+            const rawLink = (el.querySelector(".project-link")?.getAttribute("href") || "").toLowerCase().trim();
+            const normLink = rawLink.replace(/\/+$/, "");
+            const cardSlug = normLink.split("/").filter(Boolean).pop() || "";
+            const normRestoreUrl = restoreUrl.replace(/\/+$/, "");
+            const numText = el.querySelector(".project-number-text, .project-num, .project-number")?.textContent?.trim() || "";
+            const hasExactSlug = Boolean(restoreSlug && cardSlug && cardSlug === restoreSlug);
+            const hasExactUrl = Boolean(normRestoreUrl && normLink && normLink !== "/" && normLink === normRestoreUrl);
+            const hasNumMatch = Boolean(restoreNum && numText && parseInt(numText, 10) === parseInt(restoreNum, 10));
+            return hasExactSlug || hasExactUrl || hasNumMatch;
+        };
+
         const getRestoredScrollPos = () => {
             if (!isRestoreFromDetail) return null;
 
             if (restoreSlug || restoreUrl || restoreNum) {
-                const matchIdx = trackCards.findIndex((card) => {
-                    const link = (card.querySelector(".project-link")?.getAttribute("href") || "").toLowerCase();
-                    const cardSlug = link.split("/").filter(Boolean).pop() || "";
-                    const numText = card.querySelector(".project-number-text, .project-num, .project-number")?.textContent?.trim() || "";
-                    return (
-                        (restoreSlug && (cardSlug === restoreSlug || link.includes(restoreSlug))) ||
-                        (restoreUrl && (link.includes(restoreUrl) || restoreUrl.includes(link))) ||
-                        (restoreNum && parseInt(numText, 10) === parseInt(restoreNum, 10))
-                    );
-                });
+                const matchIdx = trackCards.findIndex(matchesRestoredProject);
                 if (matchIdx !== -1) {
                     const targetIdx = isDesktopInfinite && activeFilteredCount > 0
                         ? activeFilteredCount + (matchIdx % activeFilteredCount)
@@ -3144,16 +3150,7 @@
             if (activeMobileProjectIdx > 0 && activeMobileProjectIdx < count) {
                 targetProjIdx = activeMobileProjectIdx;
             } else if (isRestoreFromDetail && (restoreSlug || restoreUrl || restoreNum)) {
-                const foundIdx = filteredTemplates.findIndex((tpl) => {
-                    const link = (tpl.querySelector(".project-link")?.getAttribute("href") || "").toLowerCase();
-                    const tplSlug = link.split("/").filter(Boolean).pop() || "";
-                    const numText = tpl.querySelector(".project-number-text, .project-num, .project-number")?.textContent?.trim() || "";
-                    return (
-                        (restoreSlug && (tplSlug === restoreSlug || link.includes(restoreSlug))) ||
-                        (restoreUrl && (link.includes(restoreUrl) || restoreUrl.includes(link))) ||
-                        (restoreNum && parseInt(numText, 10) === parseInt(restoreNum, 10))
-                    );
-                });
+                const foundIdx = filteredTemplates.findIndex(matchesRestoredProject);
                 if (foundIdx !== -1) {
                     targetProjIdx = foundIdx;
                     didFindRestored = true;
