@@ -903,33 +903,33 @@
             if (slug) previewStage.dataset.currentSlug = slug;
             if (media && media.idx !== undefined) previewStage.dataset.currentIdx = String(media.idx);
 
-            // 1. Decode-gate the thumbnail/poster image using right-sized srcset
+            // 1. Show thumbnail/poster immediately using right-sized srcset (instant if cached, progressive if cold)
             const spec = buildImageSpec(media, false);
             const cachedEntry = spec ? decodedImageCache.get(spec.key) : null;
             if (previewImg && spec) {
                 previewImg.style.display = "block";
+                previewImg.style.opacity = "1";
                 if (cachedEntry) {
                     applyImgSpec(previewImg, spec, cachedEntry);
-                    previewImg.style.opacity = "1";
                     if (!media.natW && cachedEntry.natW) media.natW = cachedEntry.natW;
                     if (!media.natH && cachedEntry.natH) media.natH = cachedEntry.natH;
                 } else if (previewImg.dataset.mgSpecKey !== spec.key || !previewImg.complete || !previewImg.naturalWidth) {
-                    previewImg.style.opacity = "0";
-                    preloadAndDecodeImage(spec).then((entry) => {
-                        if (signal.aborted || reqId !== desktopPreviewReqId || !previewStage.classList.contains("is-visible")) return;
-                        if (entry) {
-                            if (!media.natW && entry.natW) media.natW = entry.natW;
-                            if (!media.natH && entry.natH) media.natH = entry.natH;
-                            applyImgSpec(previewImg, spec, entry);
-                            previewImg.style.opacity = "1";
-                            if (previewVideoEl && media.videoId && previewVideoEl.dataset.currentId === media.videoId) {
-                                previewVideoEl.poster = entry.currentSrc;
-                            }
-                        } else {
-                            applyImgSpec(previewImg, spec, null);
-                            previewImg.style.opacity = "1";
+                    applyImgSpec(previewImg, spec, null);
+                    const onDesktopLoad = () => {
+                        if (signal.aborted || reqId !== desktopPreviewReqId) return;
+                        if (previewImg.naturalWidth > 0) {
+                            const entry = {
+                                ok: true,
+                                natW: previewImg.naturalWidth,
+                                natH: previewImg.naturalHeight,
+                                currentSrc: previewImg.currentSrc || spec.url,
+                            };
+                            decodedImageCache.set(spec.key, entry);
+                            if (!media.natW) media.natW = entry.natW;
+                            if (!media.natH) media.natH = entry.natH;
                         }
-                    });
+                    };
+                    previewImg.addEventListener("load", onDesktopLoad, { once: true, signal });
                 }
             }
 
@@ -939,8 +939,9 @@
                 if (previewVideoEl) {
                     if (previewVideoEl.dataset.currentId !== media.videoId) {
                         previewVideoEl.dataset.currentId = media.videoId;
-                        if (cachedEntry) {
-                            previewVideoEl.poster = cachedEntry.currentSrc;
+                        const posterUrl = cachedEntry ? cachedEntry.currentSrc : (spec ? spec.url : "");
+                        if (posterUrl) {
+                            previewVideoEl.poster = posterUrl;
                         } else {
                             previewVideoEl.removeAttribute("poster");
                         }
@@ -1170,7 +1171,8 @@
                 return;
             }
 
-            // Cold image: hold current box height (for 01->02 switches) or exact Webflow-capped height
+            // Cold image: render immediately (progressive top-to-bottom) so visitors see it loading.
+            // Hold current box height (for 01->02 switches) or exact Webflow-capped height if known.
             const currentBoxH = mobileMediaBox.offsetHeight;
             const cappedH = getMobileRenderedImgHeight(knownW, knownH, mobileMediaBox.offsetWidth);
             mobileMediaBox.style.aspectRatio = "";
@@ -1180,44 +1182,41 @@
                 mobileMediaBox.style.minHeight = `${currentBoxH}px`;
             }
 
+            applyImgSpec(mobileImg, spec, null);
             mobileImg.style.display = "block";
-            mobileImg.style.opacity = "0";
+            mobileImg.style.opacity = "1";
             mobileImg.style.visibility = "visible";
 
-            let readyCalled = false;
-            let readyTimer = null;
-            const callOnReady = () => {
-                if (readyCalled || signal.aborted || reqId !== row._mobileMediaReqId || !row.classList.contains("is-expanded")) return;
-                readyCalled = true;
-                if (readyTimer) {
-                    clearTimeout(readyTimer);
-                    readyTimer = null;
+            const finishColdMobile = () => {
+                if (signal.aborted || reqId !== row._mobileMediaReqId) return;
+                if (mobileImg.naturalWidth > 0) {
+                    const entry = {
+                        ok: true,
+                        natW: mobileImg.naturalWidth,
+                        natH: mobileImg.naturalHeight,
+                        currentSrc: mobileImg.currentSrc || spec.url,
+                    };
+                    decodedImageCache.set(spec.key, entry);
+                    if (!media.natW) media.natW = entry.natW;
+                    if (!media.natH) media.natH = entry.natH;
                 }
-                if (typeof onReady === "function") onReady();
-            };
-
-            // Wait for the cold image to finish decoding before opening the drawer so it never
-            // paints top-to-bottom or pushes sibling rows down mid-open (with a safe 2.5s cap).
-            if (typeof onReady === "function") {
-                readyTimer = setTimeout(callOnReady, 2500);
-            }
-
-            preloadAndDecodeImage(spec).then((entry) => {
-                if (signal.aborted || reqId !== row._mobileMediaReqId || !row.classList.contains("is-expanded")) {
-                    if (readyTimer) clearTimeout(readyTimer);
-                    return;
-                }
-                if (entry) {
-                    if (!media.natW && entry.natW) media.natW = entry.natW;
-                    if (!media.natH && entry.natH) media.natH = entry.natH;
-                }
-                applyImgSpec(mobileImg, spec, entry);
-                mobileImg.style.opacity = "1";
                 mobileMediaBox.style.aspectRatio = "";
                 mobileMediaBox.style.minHeight = "";
-                startMobileVideo(entry ? entry.currentSrc : spec.url);
-                callOnReady();
-            });
+            };
+
+            if (mobileImg.complete && mobileImg.naturalWidth > 0) {
+                finishColdMobile();
+            } else {
+                mobileImg.addEventListener("load", finishColdMobile, { once: true, signal });
+                mobileImg.addEventListener("error", () => {
+                    if (signal.aborted || reqId !== row._mobileMediaReqId) return;
+                    mobileMediaBox.style.aspectRatio = "";
+                    mobileMediaBox.style.minHeight = "";
+                }, { once: true, signal });
+            }
+
+            startMobileVideo(spec.url);
+            if (typeof onReady === "function") onReady();
         };
 
         const animateDrawerOpen = (row) => {
